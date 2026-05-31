@@ -62,6 +62,12 @@ export function SpotDrawer({ id }: { id: string }) {
           options={["bus", "bike", "car", "walk", "train"]} />
       </section>
 
+      <section className="mt-3">
+        <Select label="Who you go with" value={spot.companion ?? "alone"}
+          onChange={(v) => update(spot.id, { companion: v as Spot["companion"] })}
+          options={["alone", "friends", "family", "colleagues"]} />
+      </section>
+
       <section className="mt-5">
         <div className="text-[10px] uppercase tracking-[0.14em] text-gray-500 font-semibold mb-2">Photo</div>
         <input

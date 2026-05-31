@@ -9,6 +9,9 @@ export type Transport = z.infer<typeof Transport>;
 export const SpotStatus = z.enum(["pending", "completed"]);
 export type SpotStatus = z.infer<typeof SpotStatus>;
 
+export const Companion = z.enum(["alone", "friends", "family", "colleagues"]);
+export type Companion = z.infer<typeof Companion>;
+
 export const TodoItem = z.object({
   id: z.string(),
   text: z.string(),
@@ -26,6 +29,7 @@ export const Spot = z.object({
   status: SpotStatus.default("pending"),
   scheduledFor: z.string().datetime().nullable().optional(), // ISO
   district: z.string().optional(),
+  companion: Companion.optional(),   // who you went / will go with
   notes: z.string().optional(),
   photo: z.string().optional(), // primary cover photo (data URL or remote URL)
 

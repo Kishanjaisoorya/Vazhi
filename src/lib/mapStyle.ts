@@ -1,35 +1,34 @@
 import type { StyleSpecification } from "maplibre-gl";
 
-/** Clean light raster basemap via OpenStreetMap (no API key). */
+/** Clean, label-free light basemap (CARTO Positron, no API key).
+ *  Town/road labels are intentionally absent so our own crisp,
+ *  halo-backed district labels are the only text on the map. */
 export const DARK_STYLE: StyleSpecification = {
   version: 8,
   glyphs: "https://demotiles.maplibre.org/font/{fontstack}/{range}.pbf",
   sources: {
-    osm: {
+    carto: {
       type: "raster",
       tiles: [
-        "https://a.tile.openstreetmap.org/{z}/{x}/{y}.png",
-        "https://b.tile.openstreetmap.org/{z}/{x}/{y}.png",
-        "https://c.tile.openstreetmap.org/{z}/{x}/{y}.png",
+        "https://a.basemaps.cartocdn.com/light_nolabels/{z}/{x}/{y}.png",
+        "https://b.basemaps.cartocdn.com/light_nolabels/{z}/{x}/{y}.png",
+        "https://c.basemaps.cartocdn.com/light_nolabels/{z}/{x}/{y}.png",
+        "https://d.basemaps.cartocdn.com/light_nolabels/{z}/{x}/{y}.png",
       ],
       tileSize: 256,
-      attribution: "© OpenStreetMap contributors",
-      maxzoom: 19,
+      attribution: "© OpenStreetMap contributors © CARTO",
+      maxzoom: 20,
     },
   },
   layers: [
     { id: "bg", type: "background", paint: { "background-color": "#f4f1ea" } },
     {
-      id: "osm",
+      id: "carto",
       type: "raster",
-      source: "osm",
+      source: "carto",
       paint: {
-        "raster-opacity": 0.92,
+        "raster-opacity": 1,
         "raster-fade-duration": 300,
-        "raster-saturation": -0.4,
-        "raster-contrast": 0.35,
-        "raster-brightness-min": 0,
-        "raster-brightness-max": 0.92,
       },
     },
   ],

@@ -36,6 +36,9 @@ type State = {
   districtFeatures: DistrictFeature[]; // polygons for border-based filtering
   railwayStations: RailwayStation[];
   railwayStatus: "idle" | "loading" | "ready" | "error";
+  // Search (Google-Maps-style place lookup)
+  searchPin: { lng: number; lat: number; label: string; district?: string } | null;
+  flyTarget: { lng: number; lat: number; zoom?: number; nonce: number } | null;
   // actions
   addSpot: (s: Spot) => void;
   updateSpot: (id: string, patch: Partial<Spot>) => void;
@@ -58,6 +61,8 @@ type State = {
   setDistrictFilter: (d: string | null) => void;
   setDistricts: (list: string[]) => void;
   setDistrictFeatures: (feats: DistrictFeature[]) => void;
+  setSearchPin: (p: { lng: number; lat: number; label: string; district?: string } | null) => void;
+  flyTo: (lng: number, lat: number, zoom?: number) => void;
   loadRailwayStations: () => Promise<void>;
   exportData: () => string;
   importData: (json: string, mode?: "replace" | "merge") => { ok: true; spots: number; homes: number } | { ok: false; error: string };
@@ -92,6 +97,8 @@ export const useTripStore = create<State>((set) => ({
   districtFeatures: [],
   railwayStations: [],
   railwayStatus: "idle",
+  searchPin: null,
+  flyTarget: null,
   addSpot: (s) => set((st) => ({ spots: [...st.spots, { ...baseDefaults, ...s }], addMode: false })),
   updateSpot: (id, patch) => set((st) => ({ spots: st.spots.map((x) => (x.id === id ? { ...x, ...patch } : x)) })),
   removeSpot: (id) => set((st) => ({ spots: st.spots.filter((x) => x.id !== id) })),
@@ -144,8 +151,7 @@ export const useTripStore = create<State>((set) => ({
     return { filters: { ...st.filters, transports: next } };
   }),
   setDistrictFilter: (d) => set((st) => ({ filters: { ...st.filters, district: d } })),
-  setDistricts: (list) => set({ districts: list }),
-  setDistrictFeatures: (feats) => set((st) => {
+  setDistricts: (list) => set({ districts: list }),  setDistrictFeatures: (feats) => set((st) => {
     // If stations already loaded, tag them with their district now
     if (st.railwayStations.length && feats.length) {
       const tagged = st.railwayStations.map((s) =>
@@ -155,6 +161,8 @@ export const useTripStore = create<State>((set) => ({
     }
     return { districtFeatures: feats };
   }),
+  setSearchPin: (p) => set({ searchPin: p }),
+  flyTo: (lng, lat, zoom) => set({ flyTarget: { lng, lat, zoom, nonce: Date.now() } }),
   loadRailwayStations: async () => {
     const st = useTripStore.getState();
     if (st.railwayStatus === "loading" || st.railwayStatus === "ready") return;

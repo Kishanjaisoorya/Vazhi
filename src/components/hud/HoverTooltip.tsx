@@ -8,6 +8,7 @@ import { haversineKm, formatKm } from "@/lib/distance";
 
 const CAT_EMOJI: Record<string, string> = { temple: "🛕", food: "🍛", hills: "🌄", shopping: "🛍️" };
 const TRANS_EMOJI: Record<string, string> = { bus: "🚌", bike: "🏍️", car: "🚗", walk: "🚶", train: "🚆" };
+const COMPANION_EMOJI: Record<string, string> = { alone: "🧍", friends: "👬", family: "👨‍👩‍👧", colleagues: "💼" };
 
 export function HoverTooltip() {
   const hovered = useTripStore((s) => s.hovered);
@@ -62,6 +63,13 @@ export function HoverTooltip() {
               <span>·</span>
               <span>{TRANS_EMOJI[spot.transport]} {spot.transport}</span>
             </div>
+
+            {spot.companion && (
+              <div className="mt-1.5 inline-flex items-center gap-1.5 rounded-full bg-gray-100 px-2 py-0.5 text-[11px] text-gray-700">
+                <span>{COMPANION_EMOJI[spot.companion]}</span>
+                <span className="capitalize">{spot.companion}</span>
+              </div>
+            )}
 
             {spot.scheduledFor && (
               <div className="mt-2 flex items-center gap-1.5 text-xs text-gray-700">

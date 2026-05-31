@@ -6,6 +6,15 @@ Built with **Next.js 15 (App Router) · React 19 · MapLibre GL · Deck.gl 9 · 
 
 ---
 
+## ✨ What's new
+
+- **Place search (TN-only, district-aware)** — a search bar at the top-center finds any place in Tamil Nadu via OpenStreetMap. Select a district first and the search is automatically limited to that district. Picking a result flies the map there, drops a labeled pin, and offers a one-tap **Add** to save it as a trip spot.
+- **Much faster map load** — the district geometry is pre-simplified (8.45 MB → 0.38 MB), so the map appears almost instantly instead of taking ~1 minute.
+- **Clearer placing experience** — while dropping a spot / home / location, district fills and labels fade back so the basemap and existing pins stay readable.
+- **Pins always on top** — the search pin now renders above the district color layer (no more pins hidden under a selected district's tint).
+
+---
+
 ## 📖 About the project
 
 Most trip planners are list-first — endless forms, dropdowns, and tables. **Vazhi flips that around.** The map *is* the app: the entire screen is an interactive Tamil Nadu map, and every action (adding a destination, picking your home, checking the distance to a temple) happens directly on it.
@@ -15,12 +24,14 @@ It was built to solve a real, everyday problem: planning weekend trips around Ta
 ### What you can do with it
 
 - 🗺️ **See all 38 TN districts** with clear colored borders, click to focus
+- � **Search any place in Tamil Nadu** with a Google-Maps-style search bar — results are restricted to TN, and when a district is selected they're narrowed to *just that district*. Pick a result to fly there, drop a pin, and add it straight to your trip
 - 📍 **Drop spots** anywhere on the map — temples, restaurants, hill stations, shopping
 - 📝 **Plan each spot** with photos, dates, budget (₹), notes, packing list, and a per-place todo list
 - 🏠 **Manage multiple homes** and pick one as "active" — all distances are measured from it
 - 🧭 **Set your current location** four ways: place search, lat/lng input, click on the map, or "My GPS"
 - 🚆 **Toggle South India railway stations** — when a district is selected, see every station in that district as a green dot
 - 🔍 **Filter by district + category + transport** — borders are used for accurate point-in-polygon filtering
+- 🫥 **Distraction-free placing** — while you're dropping a spot, home, or location, the district fills fade back so the roads and pins underneath stay clearly visible
 - ⭐ **Review completed trips** with star ratings and a photo gallery
 - 💾 **Export / import** your full trip as a JSON file (Merge or Replace)
 
@@ -31,6 +42,7 @@ It was built to solve a real, everyday problem: planning weekend trips around Ta
 - **Zustand** — single tiny store, no boilerplate, no providers.
 - **Tailwind v4** — `@theme` and `@utility` make the glassmorphism UI a one-liner.
 - **Local railway data** — no rate-limited API call; all 8,700 stations ship with the app.
+- **Pre-simplified district polygons** — the TN district geometry is simplified at build time (8.45 MB → 0.38 MB, ~96% smaller) so the map loads in a fraction of the time with no visible quality loss.
 
 ---
 
@@ -103,6 +115,8 @@ npm start           # serve the production build on :3000
 | `npm run lint` | ESLint |
 | `npm run typecheck` | `tsc --noEmit` (no emit, type check only) |
 
+> **Maintenance script:** `node scripts/simplify-districts.mjs` regenerates the simplified `public/tn_districts.geojson` from the full-resolution source (`public/tn_districts.full.geojson`). Only needed if you replace the district source data.
+
 ---
 
 ## 📦 Tech stack
@@ -131,14 +145,17 @@ vazhi/
 │  ├─ app/                  # Next.js App Router entry + globals.css
 │  ├─ components/
 │  │  ├─ map/               # MapShell, iconAtlas
-│  │  └─ hud/               # Floating UI: filters, drawers, modals, DataIO
+│  │  └─ hud/               # Floating UI: filters, drawers, modals, DataIO, PlaceSearch
 │  └─ lib/
 │     ├─ store.ts           # Zustand store
 │     ├─ types.ts           # Zod schemas
 │     ├─ geo.ts             # Point-in-polygon helpers
+│     ├─ geocode.ts         # Nominatim place search, bounded to Tamil Nadu
 │     ├─ distance.ts        # Haversine
 │     ├─ railway.ts         # Local stations loader
 │     └─ mapStyle.ts        # MapLibre style
+├─ scripts/
+│  └─ simplify-districts.mjs  # One-off: shrink the district GeoJSON (Douglas–Peucker)
 ├─ package.json
 └─ README.md
 ```

@@ -3,15 +3,79 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import maplibregl, { Map as MlMap } from "maplibre-gl";
 import { MapboxOverlay } from "@deck.gl/mapbox";
-import { IconLayer, ScatterplotLayer } from "@deck.gl/layers";
+import { IconLayer, ScatterplotLayer, GeoJsonLayer, TextLayer } from "@deck.gl/layers";
 import { DARK_STYLE } from "@/lib/mapStyle";
 import { TN_BOUNDS, TN_CENTER, type Spot } from "@/lib/types";
 import { useTripStore } from "@/lib/store";
 import { buildIconAtlas, ICON_MAPPING } from "./iconAtlas";
-import { extractDistrictNames, findDistrictName, findFeatureByName, pointInFeature, type DistrictFeature } from "@/lib/geo";
+import { extractDistrictNames, findDistrictName, findFeatureByName, featureName, pointInFeature, type DistrictFeature } from "@/lib/geo";
 
-const DISTRICTS_URL =
+// Served from /public for instant, offline-friendly loading. Falls back to the
+// upstream GitHub copy only if the local file is missing.
+const DISTRICTS_URL = "/tn_districts.geojson";
+const DISTRICTS_URL_FALLBACK =
   "https://raw.githubusercontent.com/datta07/INDIAN-SHAPEFILES/master/STATES/TAMIL%20NADU/TAMIL%20NADU_DISTRICTS.geojson";
+
+// ── Choropleth zones ──────────────────────────────────────────────
+// Group the 38 districts into 5 geographic zones, each a muted, harmonious
+// pastel. Keyed by a normalised name so spelling variants still resolve.
+const ZONE_COLORS = {
+  north: "#7FA8D9",   // blue
+  west: "#7FBE8F",    // green
+  central: "#E6B860",  // amber
+  delta: "#B79BD4",   // lavender
+  south: "#E0897C",   // terracotta
+} as const;
+const NEUTRAL_FILL = "#AEC0AC";
+
+const DISTRICT_ZONES: Record<string, keyof typeof ZONE_COLORS> = {
+  // North-east
+  chennai: "north", tiruvallur: "north", chengalpattu: "north", kancheepuram: "north",
+  kanchipuram: "north", ranipet: "north", vellore: "north", tirupathur: "north",
+  tirupattur: "north", tiruvannamalai: "north", krishnagiri: "north",
+  // West
+  dharmapuri: "west", salem: "west", namakkal: "west", erode: "west", tiruppur: "west",
+  tirupur: "west", coimbatore: "west", nilgiris: "west", thenilgiris: "west", karur: "west",
+  // Central
+  tiruchirappalli: "central", trichy: "central", perambalur: "central", ariyalur: "central",
+  pudukkottai: "central", dindigul: "central", theni: "central",
+  // Delta / east coast
+  cuddalore: "delta", kallakurichi: "delta", villupuram: "delta", viluppuram: "delta",
+  thanjavur: "delta", tiruvarur: "delta", nagapattinam: "delta", mayiladuthurai: "delta",
+  // South
+  madurai: "south", sivaganga: "south", sivagangai: "south", ramanathapuram: "south",
+  virudhunagar: "south", tirunelveli: "south", tenkasi: "south", thoothukudi: "south",
+  tuticorin: "south", kanniyakumari: "south", kanyakumari: "south",
+};
+
+const normName = (s: string) => s.toLowerCase().replace(/[^a-z]/g, "");
+function zoneColor(name?: string): string {
+  if (!name) return NEUTRAL_FILL;
+  const z = DISTRICT_ZONES[normName(name)];
+  return z ? ZONE_COLORS[z] : NEUTRAL_FILL;
+}
+// Deck.gl needs RGB arrays, not hex strings.
+function hexToRgb(hex: string): [number, number, number] {
+  const h = hex.replace("#", "");
+  return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)];
+}
+function zoneRGB(name?: string): [number, number, number] {
+  return hexToRgb(zoneColor(name));
+}
+// A representative label anchor (mean of the outer-ring vertices) per feature.
+function labelAnchor(feature: DistrictFeature): [number, number] | null {
+  const geom = feature.geometry as { type: string; coordinates: unknown };
+  let x = 0, y = 0, n = 0;
+  const polys =
+    geom.type === "Polygon"
+      ? [geom.coordinates as number[][][]]
+      : (geom.coordinates as number[][][][]);
+  for (const poly of polys) {
+    const ring = poly[0];
+    for (const pt of ring) { x += pt[0]; y += pt[1]; n++; }
+  }
+  return n ? [x / n, y / n] : null;
+}
 
 export function MapShell() {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -33,13 +97,22 @@ export function MapShell() {
   const loadRailwayStations = useTripStore((s) => s.loadRailwayStations);
   const addSpot = useTripStore((s) => s.addSpot);
   const hoveredId = useTripStore((s) => s.hovered?.id ?? null);
+  const flyTarget = useTripStore((s) => s.flyTarget);
+  const searchPin = useTripStore((s) => s.searchPin);
 
   const locationMarkerRef = useRef<maplibregl.Marker | null>(null);
   const homeMarkersRef = useRef<Map<string, maplibregl.Marker>>(new Map());
+  const searchMarkerRef = useRef<maplibregl.Marker | null>(null);
 
   // Store the parsed district features so we can re-classify on add
   const districtFeaturesRef = useRef<DistrictFeature[] | null>(null);
   const [districtsLoaded, setDistrictsLoaded] = useState(0);
+
+  // District polygons are rendered with Deck.gl (GPU) instead of a MapLibre
+  // GeoJSON source — the MapLibre web worker silently tiles to 0 features under
+  // Turbopack, leaving the map blank. Deck.gl draws the polygons directly.
+  const [districtGeo, setDistrictGeo] = useState<{ features: DistrictFeature[] } | null>(null);
+  const [hoveredDistrict, setHoveredDistrict] = useState<{ name: string; x: number; y: number } | null>(null);
 
   const visibleSpots = useMemo(() => {
     // Resolve selected district polygon (if any) for border-based filtering
@@ -96,13 +169,31 @@ export function MapShell() {
     map.on("styledata", () => console.log("[MapLibre] styledata"));
     map.on("load", async () => {
       console.log("[MapLibre] map loaded ✓");
-      // 1. Load TN district GeoJSON
+
+      // 1. Initialise the Deck.gl overlay in NON-interleaved mode. Interleaved
+      //    mode shares MapLibre's GL context and silently breaks the GeoJSON
+      //    tiler worker, so district polygons render 0 features (blank map).
+      //    Non-interleaved renders the spots/markers on a separate canvas ON TOP
+      //    of the basemap + districts — exactly the z-order we want — and leaves
+      //    the worker alone so districts tile and render normally.
+      const overlay = new MapboxOverlay({ interleaved: false, layers: [] });
+      map.addControl(overlay as unknown as maplibregl.IControl);
+      overlayRef.current = overlay;
+      pushLayers();
+      map.fitBounds(TN_BOUNDS, { padding: 60, duration: 1400, essential: true });
+
+      // 2. Fetch TN district GeoJSON (data only — does not touch the tiler).
       try {
         const res = await fetch(DISTRICTS_URL);
-        if (!res.ok) throw new Error(`Districts fetch failed: HTTP ${res.status}`);
-        const geo = await res.json();
+        const ok = res.ok ? res : await fetch(DISTRICTS_URL_FALLBACK);
+        if (!ok.ok) throw new Error(`Districts fetch failed: HTTP ${ok.status}`);
+        const geo = await ok.json();
         if (!geo?.features?.length) throw new Error("Districts GeoJSON has no features");
-        map.addSource("tn-districts", { type: "geojson", data: geo, generateId: true });
+        // Tag every feature with its zone fill colour (robust to name spelling)
+        for (const f of geo.features as DistrictFeature[]) {
+          if (!f.properties) (f as { properties: Record<string, unknown> }).properties = {};
+          (f.properties as Record<string, unknown>)._fill = zoneColor(featureName(f));
+        }
 
         // Save features for point-in-polygon lookups + populate the district registry
         districtFeaturesRef.current = (geo.features ?? []) as DistrictFeature[];
@@ -110,7 +201,6 @@ export function MapShell() {
         console.log(`[Districts] loaded ${districtFeaturesRef.current.length} features, ${allNames.length} names`);
         useTripStore.getState().setDistricts(allNames);
         useTripStore.getState().setDistrictFeatures(districtFeaturesRef.current);
-        setDistrictsLoaded((n) => n + 1);
 
         // Backfill district on existing spots that don't have one
         const { spots: currentSpots, updateSpot } = useTripStore.getState();
@@ -121,123 +211,13 @@ export function MapShell() {
           }
         });
 
-        // Soft pastel palette — 12 colors cycled per district id
-        const PALETTE = [
-          "#FFD8A8", "#B8E0D2", "#F7C6C7", "#C9D8F5",
-          "#FFE9A8", "#D8C6F5", "#C7E9B0", "#FBD3B7",
-          "#A8D8E0", "#F5C6E0", "#E0D8A8", "#C6E0D2",
-        ];
-        const fillColorExpr: maplibregl.DataDrivenPropertyValueSpecification<string> = [
-          "match",
-          ["%", ["to-number", ["id"]], PALETTE.length],
-          ...PALETTE.flatMap((c, i) => [i, c]),
-          "#E5E7EB",
-        ] as unknown as maplibregl.DataDrivenPropertyValueSpecification<string>;
-
-        map.addLayer({
-          id: "district-fill",
-          type: "fill",
-          source: "tn-districts",
-          paint: {
-            "fill-color": fillColorExpr,
-            "fill-opacity": [
-              "case",
-              ["boolean", ["feature-state", "hover"], false], 0.85,
-              0.55,
-            ],
-          },
-        });
-
-        // 1a. White halo line BELOW the dark line — makes the border pop on any fill
-        map.addLayer({
-          id: "district-line-halo",
-          type: "line",
-          source: "tn-districts",
-          layout: { "line-join": "round", "line-cap": "round" },
-          paint: {
-            "line-color": "#ffffff",
-            "line-width": ["interpolate", ["linear"], ["zoom"], 5, 3, 10, 6, 14, 9],
-            "line-opacity": 0.9,
-          },
-        });
-        // 1b. Crisp dark border on top
-        map.addLayer({
-          id: "district-line",
-          type: "line",
-          source: "tn-districts",
-          layout: { "line-join": "round", "line-cap": "round" },
-          paint: {
-            "line-color": "#111827",
-            "line-width": ["interpolate", ["linear"], ["zoom"], 5, 1.4, 10, 2.4, 14, 3.4],
-            "line-opacity": 1,
-          },
-        });
-
-        // District name labels (dark text)
-        map.addLayer({
-          id: "district-label",
-          type: "symbol",
-          source: "tn-districts",
-          layout: {
-            "text-field": [
-              "coalesce",
-              ["get", "district"],
-              ["get", "DISTRICT"],
-              ["get", "Dist_Name"],
-              ["get", "NAME_2"],
-              ["get", "dtname"],
-              "",
-            ],
-            "text-font": ["Open Sans Semibold", "Arial Unicode MS Regular"],
-            "text-size": ["interpolate", ["linear"], ["zoom"], 6, 13, 9, 18],
-            "text-letter-spacing": 0.08,
-            "text-transform": "uppercase",
-            "text-anchor": "center",
-            "text-allow-overlap": false,
-            "text-padding": 2,
-          },
-          paint: {
-            "text-color": "#000000",
-            "text-halo-color": "#ffffff",
-            "text-halo-width": 2.2,
-            "text-halo-blur": 0.2,
-          },
-        });
-
-        // Hover state on districts
-        let hoveredFeatureId: number | string | null = null;
-        map.on("mousemove", "district-fill", (e) => {
-          if (!e.features?.length) return;
-          map.getCanvas().style.cursor = useTripStore.getState().addMode ? "crosshair" : "pointer";
-          if (hoveredFeatureId !== null) {
-            map.setFeatureState({ source: "tn-districts", id: hoveredFeatureId }, { hover: false });
-          }
-          hoveredFeatureId = e.features[0].id ?? null;
-          if (hoveredFeatureId !== null) {
-            map.setFeatureState({ source: "tn-districts", id: hoveredFeatureId }, { hover: true });
-          }
-        });
-        map.on("mouseleave", "district-fill", () => {
-          if (hoveredFeatureId !== null) {
-            map.setFeatureState({ source: "tn-districts", id: hoveredFeatureId }, { hover: false });
-          }
-          hoveredFeatureId = null;
-          map.getCanvas().style.cursor = "";
-        });
+        // 3. Hand the polygons to Deck.gl (rendered in pushLayers). This avoids
+        //    MapLibre's GeoJSON worker entirely, which is what was rendering blank.
+        setDistrictGeo({ features: districtFeaturesRef.current });
+        setDistrictsLoaded((n) => n + 1);
       } catch (err) {
         console.warn("[MapShell] failed to load districts geojson", err);
       }
-
-      // 2. Initialise Deck.gl overlay (will be populated by separate effect)
-      const overlay = new MapboxOverlay({ interleaved: true, layers: [] });
-      map.addControl(overlay as unknown as maplibregl.IControl);
-      overlayRef.current = overlay;
-
-      // Trigger initial layer push
-      pushLayers();
-
-      // 3. Fit to TN
-      map.fitBounds(TN_BOUNDS, { padding: 60, duration: 1400, essential: true });
     });
 
     // Add-mode click handler
@@ -280,6 +260,112 @@ export function MapShell() {
   const pushLayers = () => {
     const overlay = overlayRef.current;
     if (!overlay) return;
+
+    // ── District choropleth (Deck.gl GPU polygons + GPU text labels) ──────
+    const districtLayers: object[] = [];
+    if (districtGeo) {
+      const hoveredName = hoveredDistrict?.name ?? null;
+      const selected = filters.district;
+      // While dropping a spot / location / home, fade the district fills right
+      // back so the basemap and existing pins stay clearly visible underneath.
+      const placing = addMode || locationMode || homeAddMode;
+      districtLayers.push(
+        new GeoJsonLayer({
+          id: "districts",
+          data: districtGeo.features as unknown as GeoJSON.Feature[],
+          pickable: true,
+          stroked: true,
+          filled: true,
+          // Don't write depth — otherwise the filled polygons occlude the spot
+          // icons in Deck.gl's shared picking buffer and steal their clicks.
+          parameters: { depthTest: false },
+          // Soft pastel zone fill — brighter when hovered, dimmed when another
+          // district is selected via the filter.
+          getFillColor: (f) => {
+            const name = featureName(f as unknown as DistrictFeature);
+            const [r, g, b] = zoneRGB(name);
+            let a = hoveredName && name === hoveredName ? 210 : 120;
+            if (selected && name !== selected) a = 30;
+            // Placing a spot/location/home → almost see-through so the user can
+            // read the basemap and pick a precise point.
+            if (placing) a = selected && name === selected ? 45 : 22;
+            return [r, g, b, a];
+          },
+          // Thin border that darkens + thickens on hover
+          getLineColor: (f) => {
+            const name = featureName(f as unknown as DistrictFeature);
+            if (placing) return [107, 114, 128, 90];
+            return hoveredName && name === hoveredName ? [31, 41, 55, 255] : [107, 114, 128, 200];
+          },
+          lineWidthUnits: "pixels",
+          getLineWidth: (f) => {
+            const name = featureName(f as unknown as DistrictFeature);
+            return hoveredName && name === hoveredName ? 2.6 : 1;
+          },
+          lineWidthMinPixels: 1,
+          onHover: (info) => {
+            const f = info.object as DistrictFeature | undefined;
+            const name = f ? featureName(f) : null;
+            if (name && info.x != null && info.y != null) {
+              setHoveredDistrict((prev) =>
+                prev?.name === name && prev.x === info.x && prev.y === info.y
+                  ? prev
+                  : { name, x: info.x, y: info.y });
+              const canvas = mapRef.current?.getCanvas();
+              if (canvas) canvas.style.cursor =
+                addMode || locationMode || homeAddMode ? "crosshair" : "pointer";
+            } else {
+              setHoveredDistrict((prev) => (prev ? null : prev));
+              const canvas = mapRef.current?.getCanvas();
+              if (canvas && !(addMode || locationMode || homeAddMode)) canvas.style.cursor = "";
+            }
+          },
+          onClick: (info) => {
+            // Don't hijack clicks while placing a spot / location / home.
+            if (addMode || locationMode || homeAddMode) return;
+            const f = info.object as DistrictFeature | undefined;
+            const name = f ? featureName(f) : null;
+            if (name) useTripStore.getState().setDistrictFilter(name);
+          },
+          updateTriggers: {
+            getFillColor: [hoveredName, selected, placing],
+            getLineColor: [hoveredName, placing],
+            getLineWidth: [hoveredName],
+          },
+        }),
+      );
+
+      // Crisp district name labels (with a white halo) at each polygon's anchor
+      const labelData = districtGeo.features
+        .map((f) => {
+          const pos = labelAnchor(f);
+          const name = featureName(f);
+          return pos && name ? { position: pos, name } : null;
+        })
+        .filter(Boolean) as { position: [number, number]; name: string }[];
+
+      districtLayers.push(
+        new TextLayer<{ position: [number, number]; name: string }>({
+          id: "district-labels",
+          data: labelData,
+          pickable: false,
+          getPosition: (d) => d.position,
+          getText: (d) => d.name,
+          getSize: 13,
+          sizeUnits: "pixels",
+          sizeMinPixels: 10,
+          sizeMaxPixels: 18,
+          getColor: placing ? [71, 85, 105, 90] : [15, 23, 42, 255],
+          outlineWidth: 3,
+          outlineColor: placing ? [255, 255, 255, 120] : [255, 255, 255, 255],
+          fontSettings: { sdf: true },
+          fontWeight: 700,
+          getTextAnchor: "middle",
+          getAlignmentBaseline: "center",
+          characterSet: "auto",
+        }),
+      );
+    }
 
     const layer = new IconLayer<Spot>({
       id: "spots",
@@ -352,11 +438,17 @@ export function MapShell() {
         })
       : null;
 
-    overlay.setProps({ layers: stationLayer ? [stationLayer, layer] : [layer] });
+    overlay.setProps({
+      layers: [
+        ...districtLayers,
+        ...(stationLayer ? [stationLayer] : []),
+        layer,
+      ],
+    });
   };
 
   // Re-push on data change
-  useEffect(() => { pushLayers(); /* eslint-disable-next-line */ }, [visibleSpots, hoveredId, railwayStations, filters]);
+  useEffect(() => { pushLayers(); /* eslint-disable-next-line */ }, [visibleSpots, hoveredId, railwayStations, filters, districtGeo, hoveredDistrict, addMode, locationMode, homeAddMode]);
 
   // Update cursor when add mode toggles
   useEffect(() => {
@@ -365,9 +457,19 @@ export function MapShell() {
     m.getCanvas().style.cursor = addMode || locationMode || homeAddMode ? "crosshair" : "";
   }, [addMode, locationMode, homeAddMode]);
 
-  // Lazy-load railway stations once (used for Train filter + per-district counts)
+  // Load railway stations once, but off the critical path: the 4 MB file is
+  // parsed during browser idle time so it never competes with the first map
+  // paint. (Used for the Train filter + per-district station counts.)
   useEffect(() => {
-    loadRailwayStations();
+    const ric =
+      (window as unknown as { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => number })
+        .requestIdleCallback;
+    if (ric) {
+      const id = ric(() => loadRailwayStations(), { timeout: 3000 });
+      return () => (window as unknown as { cancelIdleCallback?: (n: number) => void }).cancelIdleCallback?.(id);
+    }
+    const t = setTimeout(loadRailwayStations, 1200);
+    return () => clearTimeout(t);
   }, [loadRailwayStations]);
 
   // Render / update the "You are here" marker
@@ -452,36 +554,55 @@ export function MapShell() {
     }
   }, [homes, activeHomeId]);
 
-  // React to district filter changes: dim non-selected districts + fly to selected one
+  // Fly the map wherever a search result asks us to.
+  useEffect(() => {
+    const m = mapRef.current;
+    if (!m || !flyTarget) return;
+    m.flyTo({ center: [flyTarget.lng, flyTarget.lat], zoom: flyTarget.zoom ?? 13, duration: 1200, essential: true });
+  }, [flyTarget]);
+
+  // Show / move / remove the search-result marker.
+  useEffect(() => {
+    const m = mapRef.current;
+    if (!m) return;
+    if (!searchPin) {
+      searchMarkerRef.current?.remove();
+      searchMarkerRef.current = null;
+      return;
+    }
+    if (!searchMarkerRef.current) {
+      searchMarkerRef.current = new maplibregl.Marker({ color: "#f59e0b" })
+        .setLngLat([searchPin.lng, searchPin.lat])
+        .setPopup(new maplibregl.Popup({ offset: 26, closeButton: false, closeOnClick: false }).setText(searchPin.label))
+        .addTo(m);
+      searchMarkerRef.current.togglePopup();
+    } else {
+      searchMarkerRef.current.setLngLat([searchPin.lng, searchPin.lat]);
+      searchMarkerRef.current.getPopup()?.setText(searchPin.label);
+    }
+    // The Deck.gl district overlay paints inside a control container at
+    // z-index 2, which would otherwise wash the amber pin out under the
+    // selected/hovered district colour. Lift the marker + popup above it.
+    const markerEl = searchMarkerRef.current.getElement();
+    if (markerEl) markerEl.style.zIndex = "5";
+    const popupEl = searchMarkerRef.current.getPopup()?.getElement();
+    if (popupEl) popupEl.style.zIndex = "5";
+  }, [searchPin]);
+
+  // React to district filter changes: fly to the selected district (the visual
+  // dimming of non-selected districts is handled in the Deck.gl fill colour).
   const districtFilter = filters.district;
   useEffect(() => {
     const m = mapRef.current;
     const feats = districtFeaturesRef.current;
     if (!m || !feats) return;
-    if (!m.getLayer("district-fill")) return;
 
     if (!districtFilter) {
-      // Reset to default fill opacity expression
-      m.setPaintProperty("district-fill", "fill-opacity", [
-        "case",
-        ["boolean", ["feature-state", "hover"], false], 0.85,
-        0.55,
-      ]);
       m.fitBounds(TN_BOUNDS, { padding: 60, duration: 1000, essential: true });
       return;
     }
 
     const nameKeys = ["district", "DISTRICT", "Dist_Name", "NAME_2", "dtname"];
-    const matchExpr: maplibregl.DataDrivenPropertyValueSpecification<number> = [
-      "case",
-      ["any",
-        ...nameKeys.map((k) => ["==", ["get", k], districtFilter]),
-      ],
-      0.92,
-      0.08,
-    ] as unknown as maplibregl.DataDrivenPropertyValueSpecification<number>;
-    m.setPaintProperty("district-fill", "fill-opacity", matchExpr);
-
     // Compute bbox of the selected district and fly to it
     const target = feats.find((f) => nameKeys.some((k) => f.properties[k] === districtFilter));
     if (target) {
@@ -491,11 +612,29 @@ export function MapShell() {
   }, [districtFilter]);
 
   return (
-    <div
-      ref={containerRef}
-      aria-label="Tamil Nadu interactive map"
-      style={{ position: "absolute", inset: 0, width: "100%", height: "100%", zIndex: 0, background: "#f4f1ea" }}
-    />
+    <>
+      <div
+        ref={containerRef}
+        aria-label="Tamil Nadu interactive map"
+        style={{ position: "absolute", inset: 0, width: "100%", height: "100%", zIndex: 0, background: "#f4f1ea" }}
+      />
+      {hoveredDistrict && (
+        <div
+          className="pointer-events-none absolute z-10 flex items-center gap-2 rounded-full bg-white/95 px-3 py-1.5 text-xs font-semibold text-gray-800 shadow-lg ring-1 ring-black/5 backdrop-blur"
+          style={{ left: hoveredDistrict.x + 14, top: hoveredDistrict.y - 10 }}
+        >
+          <span>{hoveredDistrict.name}</span>
+          {(() => {
+            const c = spots.filter((s) => s.district === hoveredDistrict.name).length;
+            return c ? (
+              <span className="rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] text-amber-700">
+                {c} spot{c === 1 ? "" : "s"}
+              </span>
+            ) : null;
+          })()}
+        </div>
+      )}
+    </>
   );
 }
 

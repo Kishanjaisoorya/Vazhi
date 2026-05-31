@@ -12,6 +12,7 @@ import { DistrictFilter } from "./DistrictFilter";
 import { LocationControl } from "./LocationControl";
 import { HomesControl } from "./HomesControl";
 import { DataIO } from "./DataIO";
+import { PlaceSearch } from "./PlaceSearch";
 
 export function FloatingHUD() {
   const selectedId = useTripStore((s) => s.selectedId);
@@ -34,6 +35,11 @@ export function FloatingHUD() {
       {/* Top-right filters */}
       <div className="pointer-events-auto absolute top-5 right-5">
         <FilterPills />
+      </div>
+
+      {/* Top-center place search (Google-Maps style) */}
+      <div className="pointer-events-auto absolute top-5 left-1/2 -translate-x-1/2">
+        <PlaceSearch />
       </div>
 
       {/* Bottom-right FAB */}
