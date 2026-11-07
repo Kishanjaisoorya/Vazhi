@@ -1,10 +1,17 @@
 "use client";
 
 import { create } from "zustand";
-import type { Spot, Category, Transport } from "./types";
+import { persist } from "zustand/middleware";
+import type { ZodType, ZodTypeDef } from "zod";
+import { Category, Transport, CurrentLocation, SpotLenient, HomeLenient, TripExport } from "./types";
+import type { Spot, Home } from "./types";
 import type { DistrictFeature } from "./geo";
 import { findDistrictName } from "./geo";
 import { fetchSouthIndiaStations, type RailwayStation } from "./railway";
+import { createGuardedLocalStorage, NOTICE_TAGS } from "./persistence";
+import { notify } from "./notices";
+
+export type { Home, CurrentLocation } from "./types";
 
 type Filters = {
   categories: Set<Category>;
@@ -13,22 +20,25 @@ type Filters = {
   district: string | null; // null = all
 };
 
-export type Home = {
-  id: string;
-  name: string;
-  lng: number;
-  lat: number;
-};
+/** What a caller must supply to add a spot; status and the list fields get defaults. */
+export type NewSpot = Omit<Spot, "status" | "packingList" | "todoList" | "gallery"> &
+  Partial<Pick<Spot, "status" | "packingList" | "todoList" | "gallery">>;
+
+export type ImportResult =
+  | { ok: true; spots: number; homes: number; skippedSpots: number; skippedHomes: number }
+  | { ok: false; error: string };
 
 type State = {
   spots: Spot[];
+  /** True once saved data has been read (or found absent) on the client. */
+  hasHydrated: boolean;
   hovered: { id: string; x: number; y: number } | null;
   selectedId: string | null;
   reviewingId: string | null;       // drives the post-trip review modal
   addMode: boolean;
   locationMode: boolean;            // when true, next map click sets currentLocation
   homeAddMode: boolean;             // when true, next map click adds a new home
-  currentLocation: { lng: number; lat: number; label?: string } | null;
+  currentLocation: CurrentLocation | null;
   homes: Home[];
   activeHomeId: string | null;
   filters: Filters;
@@ -40,7 +50,7 @@ type State = {
   searchPin: { lng: number; lat: number; label: string; district?: string } | null;
   flyTarget: { lng: number; lat: number; zoom?: number; nonce: number } | null;
   // actions
-  addSpot: (s: Spot) => void;
+  addSpot: (s: NewSpot) => void;
   updateSpot: (id: string, patch: Partial<Spot>) => void;
   removeSpot: (id: string) => void;
   toggleStatus: (id: string) => void;
@@ -50,7 +60,7 @@ type State = {
   setReviewing: (id: string | null) => void;
   setAddMode: (v: boolean) => void;
   setLocationMode: (v: boolean) => void;
-  setCurrentLocation: (loc: { lng: number; lat: number; label?: string } | null) => void;
+  setCurrentLocation: (loc: CurrentLocation | null) => void;
   setHomeAddMode: (v: boolean) => void;
   addHome: (h: Omit<Home, "id"> & { id?: string }) => string;
   updateHome: (id: string, patch: Partial<Home>) => void;
@@ -65,169 +75,395 @@ type State = {
   flyTo: (lng: number, lat: number, zoom?: number) => void;
   loadRailwayStations: () => Promise<void>;
   exportData: () => string;
-  importData: (json: string, mode?: "replace" | "merge") => { ok: true; spots: number; homes: number } | { ok: false; error: string };
+  importData: (json: string, mode?: "replace" | "merge") => ImportResult;
 };
 
-const baseDefaults = { packingList: [], todoList: [], gallery: [] };
+// ── Persistence ──────────────────────────────────────────────────────────────
+// Only durable data is written to localStorage. Transient UI state (hover,
+// selection, placing modes, search pin, fly target) and derived data that is
+// reloaded from files on every start (districts, railway stations) are not.
 
-export const useTripStore = create<State>((set) => ({
-  spots: [
-    { id: "1", name: "Meenakshi Temple", lng: 78.1198, lat: 9.9195, category: "temple", transport: "car", status: "pending", ...baseDefaults },
-    { id: "2", name: "Marina Beach", lng: 80.2824, lat: 13.0500, category: "shopping", transport: "walk", status: "completed", ...baseDefaults },
-    { id: "3", name: "Ooty Hills", lng: 76.6932, lat: 11.4064, category: "hills", transport: "car", status: "pending", ...baseDefaults },
-    { id: "4", name: "Saravana Bhavan (T. Nagar)", lng: 80.2340, lat: 13.0418, category: "food", transport: "bike", status: "pending", ...baseDefaults },
-    { id: "5", name: "Brihadeeswarar Temple", lng: 79.1316, lat: 10.7828, category: "temple", transport: "car", status: "completed", ...baseDefaults },
-  ],
-  hovered: null,
-  selectedId: null,
-  reviewingId: null,
-  addMode: false,
-  locationMode: false,
-  homeAddMode: false,
-  currentLocation: null,
-  homes: [],
-  activeHomeId: null,
+export const PERSIST_KEY = "vazhi-trip";
+export const PERSIST_VERSION = 1;
+
+/** The slice of the store that survives a reload. Sets become arrays here. */
+export type PersistedTripState = {
+  spots: Spot[];
+  homes: Home[];
+  activeHomeId: string | null;
+  currentLocation: CurrentLocation | null;
   filters: {
-    categories: new Set(["temple", "food", "hills", "shopping"]),
-    transports: new Set(["bus", "bike", "car", "walk", "train"]),
-    showCompleted: true,
-    district: null,
-  },
-  districts: [],
-  districtFeatures: [],
-  railwayStations: [],
-  railwayStatus: "idle",
-  searchPin: null,
-  flyTarget: null,
-  addSpot: (s) => set((st) => ({ spots: [...st.spots, { ...baseDefaults, ...s }], addMode: false })),
-  updateSpot: (id, patch) => set((st) => ({ spots: st.spots.map((x) => (x.id === id ? { ...x, ...patch } : x)) })),
-  removeSpot: (id) => set((st) => ({ spots: st.spots.filter((x) => x.id !== id) })),
-  toggleStatus: (id) => set((st) => ({
-    spots: st.spots.map((x) =>
-      x.id === id
-        ? { ...x, status: x.status === "pending" ? "completed" : "pending", completedAt: x.status === "pending" ? new Date().toISOString() : null }
-        : x
-    ),
-  })),
-  markCompleted: (id) => set((st) => ({
-    spots: st.spots.map((x) => x.id === id ? { ...x, status: "completed", completedAt: new Date().toISOString() } : x),
-    reviewingId: id,
-  })),
-  setHovered: (h) => set({ hovered: h }),
-  setSelected: (id) => set({ selectedId: id }),
-  setReviewing: (id) => set({ reviewingId: id }),
-  setAddMode: (v) => set((st) => ({ addMode: v, locationMode: v ? false : st.locationMode, homeAddMode: v ? false : st.homeAddMode })),
-  setLocationMode: (v) => set((st) => ({ locationMode: v, addMode: v ? false : st.addMode, homeAddMode: v ? false : st.homeAddMode })),
-  setHomeAddMode: (v) => set((st) => ({ homeAddMode: v, addMode: v ? false : st.addMode, locationMode: v ? false : st.locationMode })),
-  setCurrentLocation: (loc) => set({ currentLocation: loc, locationMode: false }),
-  addHome: (h) => {
-    const id = h.id ?? crypto.randomUUID();
-    set((st) => ({
-      homes: [...st.homes, { id, name: h.name, lng: h.lng, lat: h.lat }],
-      activeHomeId: st.activeHomeId ?? id, // first home auto-activates
-      homeAddMode: false,
-    }));
-    return id;
-  },
-  updateHome: (id, patch) => set((st) => ({
-    homes: st.homes.map((h) => (h.id === id ? { ...h, ...patch } : h)),
-  })),
-  removeHome: (id) => set((st) => {
-    const homes = st.homes.filter((h) => h.id !== id);
+    categories: Category[];
+    transports: Transport[];
+    showCompleted: boolean;
+    district: string | null;
+  };
+};
+
+const ALL_CATEGORIES = Category.options;
+const ALL_TRANSPORTS = Transport.options;
+
+const freshLists = (): Pick<Spot, "packingList" | "todoList" | "gallery"> => ({
+  packingList: [],
+  todoList: [],
+  gallery: [],
+});
+
+/** Shown on the very first visit only. Once anything has been saved, an empty list means the user cleared it. */
+export const SAMPLE_SPOTS: Spot[] = [
+  { id: "1", name: "Meenakshi Temple", lng: 78.1198, lat: 9.9195, category: "temple", transport: "car", status: "pending", ...freshLists() },
+  { id: "2", name: "Marina Beach", lng: 80.2824, lat: 13.0500, category: "shopping", transport: "walk", status: "completed", ...freshLists() },
+  { id: "3", name: "Ooty Hills", lng: 76.6932, lat: 11.4064, category: "hills", transport: "car", status: "pending", ...freshLists() },
+  { id: "4", name: "Saravana Bhavan (T. Nagar)", lng: 80.2340, lat: 13.0418, category: "food", transport: "bike", status: "pending", ...freshLists() },
+  { id: "5", name: "Brihadeeswarar Temple", lng: 79.1316, lat: 10.7828, category: "temple", transport: "car", status: "completed", ...freshLists() },
+];
+
+/** Validate a list of records one by one; invalid ones and duplicate ids are counted, not kept. */
+function parseRecords<T extends { id: string }>(
+  input: unknown,
+  schema: ZodType<T, ZodTypeDef, unknown>,
+): { records: T[]; skipped: number } {
+  if (!Array.isArray(input)) return { records: [], skipped: 0 };
+  const records: T[] = [];
+  const seen = new Set<string>();
+  let skipped = 0;
+  for (const item of input) {
+    const res = schema.safeParse(item);
+    if (!res.success || seen.has(res.data.id)) {
+      skipped += 1;
+      continue;
+    }
+    seen.add(res.data.id);
+    records.push(res.data);
+  }
+  return { records, skipped };
+}
+
+/** Keep the recognised members of a saved enum list; a missing list means "everything on". */
+function parseEnumList<T extends string>(
+  input: unknown,
+  schema: ZodType<T, ZodTypeDef, unknown>,
+  fallback: readonly T[],
+): T[] {
+  if (!Array.isArray(input)) return [...fallback];
+  const out: T[] = [];
+  for (const item of input) {
+    const r = schema.safeParse(item);
+    if (r.success && !out.includes(r.data)) out.push(r.data);
+  }
+  return out;
+}
+
+/** `candidate` if it names one of `homes`, else the first home (or null). */
+const pickActiveHome = (candidate: unknown, homes: Home[]): string | null =>
+  typeof candidate === "string" && homes.some((h) => h.id === candidate) ? candidate : (homes[0]?.id ?? null);
+
+/** Tolerant decoder for anything that claims to be persisted trip state, whatever its version. */
+function decodePersisted(raw: unknown): { state: PersistedTripState; skipped: number } {
+  const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const spots = parseRecords(r.spots, SpotLenient);
+  const homes = parseRecords(r.homes, HomeLenient);
+  const loc = CurrentLocation.safeParse(r.currentLocation);
+  const f = (r.filters && typeof r.filters === "object" ? r.filters : {}) as Record<string, unknown>;
+  return {
+    state: {
+      spots: spots.records,
+      homes: homes.records,
+      activeHomeId: pickActiveHome(r.activeHomeId, homes.records),
+      currentLocation: loc.success ? loc.data : null,
+      filters: {
+        categories: parseEnumList(f.categories, Category, ALL_CATEGORIES),
+        transports: parseEnumList(f.transports, Transport, ALL_TRANSPORTS),
+        showCompleted: typeof f.showCompleted === "boolean" ? f.showCompleted : true,
+        district: typeof f.district === "string" && f.district ? f.district : null,
+      },
+    },
+    skipped: spots.skipped + homes.skipped,
+  };
+}
+
+const sameList = (a: readonly string[], b: readonly string[]) =>
+  a.length === b.length && a.every((x, i) => x === b[i]);
+
+export const tripStorage = createGuardedLocalStorage<PersistedTripState>({
+  // Durable slices are replaced immutably, so reference equality is enough.
+  isUnchanged: (prev, next) =>
+    prev.spots === next.spots &&
+    prev.homes === next.homes &&
+    prev.activeHomeId === next.activeHomeId &&
+    prev.currentLocation === next.currentLocation &&
+    prev.filters.showCompleted === next.filters.showCompleted &&
+    prev.filters.district === next.filters.district &&
+    sameList(prev.filters.categories, next.filters.categories) &&
+    sameList(prev.filters.transports, next.filters.transports),
+});
+
+/** Combine what storage held with the freshly created store. */
+function mergePersisted(persisted: unknown, current: State): State {
+  try {
+    if (persisted === undefined) {
+      // Nothing usable in storage. An empty storage means a first visit → show the
+      // sample trip. Unreadable storage starts empty instead; its raw copy was backed up.
+      const firstVisit = tripStorage.status() !== "corrupt";
+      return {
+        ...current,
+        spots: firstVisit ? SAMPLE_SPOTS.map((s) => ({ ...s, ...freshLists() })) : [],
+        hasHydrated: true,
+      };
+    }
+    const { state: p, skipped } = decodePersisted(persisted);
+    if (skipped > 0) {
+      // The next write would drop them for good, so keep the raw copy around.
+      console.warn(`[store] ${skipped} saved record(s) failed validation and were skipped`);
+      tripStorage.backup("skipped", persisted);
+      notify({
+        tag: NOTICE_TAGS.skipped,
+        kind: "warning",
+        sticky: true,
+        text: `${skipped} saved ${skipped === 1 ? "record was" : "records were"} unreadable and skipped. A copy was kept in browser storage under a backup key.`,
+      });
+    }
     return {
-      homes,
-      activeHomeId: st.activeHomeId === id ? (homes[0]?.id ?? null) : st.activeHomeId,
+      ...current,
+      spots: p.spots,
+      homes: p.homes,
+      activeHomeId: p.activeHomeId,
+      currentLocation: p.currentLocation,
+      filters: {
+        categories: new Set(p.filters.categories),
+        transports: new Set(p.filters.transports),
+        showCompleted: p.filters.showCompleted,
+        district: p.filters.district,
+      },
+      hasHydrated: true,
     };
-  }),
-  setActiveHome: (id) => set({ activeHomeId: id }),
-  toggleCategory: (c) => set((st) => {
-    const next = new Set(st.filters.categories);
-    next.has(c) ? next.delete(c) : next.add(c);
-    return { filters: { ...st.filters, categories: next } };
-  }),
-  toggleTransport: (t) => set((st) => {
-    const next = new Set(st.filters.transports);
-    next.has(t) ? next.delete(t) : next.add(t);
-    return { filters: { ...st.filters, transports: next } };
-  }),
-  setDistrictFilter: (d) => set((st) => ({ filters: { ...st.filters, district: d } })),
-  setDistricts: (list) => set({ districts: list }),  setDistrictFeatures: (feats) => set((st) => {
-    // If stations already loaded, tag them with their district now
-    if (st.railwayStations.length && feats.length) {
-      const tagged = st.railwayStations.map((s) =>
-        s.district ? s : { ...s, district: findDistrictName(s.lng, s.lat, feats) }
-      );
-      return { districtFeatures: feats, railwayStations: tagged };
-    }
-    return { districtFeatures: feats };
-  }),
-  setSearchPin: (p) => set({ searchPin: p }),
-  flyTo: (lng, lat, zoom) => set({ flyTarget: { lng, lat, zoom, nonce: Date.now() } }),
-  loadRailwayStations: async () => {
-    const st = useTripStore.getState();
-    if (st.railwayStatus === "loading" || st.railwayStatus === "ready") return;
-    set({ railwayStatus: "loading" });
-    try {
-      const stations = await fetchSouthIndiaStations();
-      // Tag each station with its TN district if we have polygons (for counts)
-      const feats = useTripStore.getState().districtFeatures;
-      const tagged = feats.length
-        ? stations.map((s) => ({ ...s, district: findDistrictName(s.lng, s.lat, feats) }))
-        : stations;
-      set({ railwayStations: tagged, railwayStatus: "ready" });
-    } catch (err) {
-      console.warn("[store] loadRailwayStations failed", err);
-      set({ railwayStatus: "error" });
-    }
-  },
-  exportData: () => {
-    const st = useTripStore.getState();
-    const payload = {
-      version: 1,
-      exportedAt: new Date().toISOString(),
-      spots: st.spots,
-      homes: st.homes,
-      activeHomeId: st.activeHomeId,
-      currentLocation: st.currentLocation,
-    };
-    return JSON.stringify(payload, null, 2);
-  },
-  importData: (json, mode = "replace") => {
-    try {
-      const data = JSON.parse(json);
-      if (!data || typeof data !== "object") return { ok: false, error: "Invalid JSON" };
-      const importedSpots: Spot[] = Array.isArray(data.spots) ? data.spots : [];
-      const importedHomes: Home[] = Array.isArray(data.homes) ? data.homes : [];
-      // Basic shape guard — require id+name+lng+lat for spots
-      const validSpots = importedSpots.filter(
-        (s) => s && typeof s.id === "string" && typeof s.name === "string" && Number.isFinite(s.lng) && Number.isFinite(s.lat)
-      ).map((s) => ({ ...baseDefaults, ...s }));
-      const validHomes = importedHomes.filter(
-        (h) => h && typeof h.id === "string" && typeof h.name === "string" && Number.isFinite(h.lng) && Number.isFinite(h.lat)
-      );
-      set((st) => {
-        if (mode === "replace") {
-          return {
-            spots: validSpots,
-            homes: validHomes,
-            activeHomeId: typeof data.activeHomeId === "string" ? data.activeHomeId : (validHomes[0]?.id ?? null),
-            currentLocation: data.currentLocation ?? null,
-          };
+  } catch (err) {
+    console.error("[store] could not merge saved trip", err);
+    tripStorage.block(
+      "Your saved trip could not be loaded, so saving is paused to protect the stored copy. You can still export what is on screen.",
+    );
+    return { ...current, hasHydrated: true };
+  }
+}
+
+/** `persist` swallows hydration errors; make sure the UI still unblocks and nothing gets overwritten. */
+function handleRehydrateFailure(error: unknown): void {
+  console.error("[store] could not restore saved trip", error);
+  tripStorage.block(
+    "Your saved trip could not be restored, so saving is paused to protect the stored copy. Reload to try again, or export what is on screen.",
+  );
+  useTripStore.setState({ hasHydrated: true });
+}
+
+export const useTripStore = create<State>()(
+  persist(
+    (set, get) => ({
+      spots: [], // seeded with SAMPLE_SPOTS on the very first visit — see mergePersisted
+      hasHydrated: false,
+      hovered: null,
+      selectedId: null,
+      reviewingId: null,
+      addMode: false,
+      locationMode: false,
+      homeAddMode: false,
+      currentLocation: null,
+      homes: [],
+      activeHomeId: null,
+      filters: {
+        categories: new Set(ALL_CATEGORIES),
+        transports: new Set(ALL_TRANSPORTS),
+        showCompleted: true,
+        district: null,
+      },
+      districts: [],
+      districtFeatures: [],
+      railwayStations: [],
+      railwayStatus: "idle",
+      searchPin: null,
+      flyTarget: null,
+      addSpot: (s) => set((st) => {
+        const spot: Spot = { status: "pending", ...freshLists(), ...s };
+        return { spots: [...st.spots, spot], addMode: false };
+      }),
+      updateSpot: (id, patch) => set((st) => ({ spots: st.spots.map((x) => (x.id === id ? { ...x, ...patch } : x)) })),
+      removeSpot: (id) => set((st) => ({ spots: st.spots.filter((x) => x.id !== id) })),
+      toggleStatus: (id) => set((st) => ({
+        spots: st.spots.map((x) =>
+          x.id === id
+            ? { ...x, status: x.status === "pending" ? "completed" : "pending", completedAt: x.status === "pending" ? new Date().toISOString() : null }
+            : x
+        ),
+      })),
+      markCompleted: (id) => set((st) => ({
+        spots: st.spots.map((x) => x.id === id ? { ...x, status: "completed", completedAt: new Date().toISOString() } : x),
+        reviewingId: id,
+      })),
+      setHovered: (h) => set({ hovered: h }),
+      setSelected: (id) => set({ selectedId: id }),
+      setReviewing: (id) => set({ reviewingId: id }),
+      setAddMode: (v) => set((st) => ({ addMode: v, locationMode: v ? false : st.locationMode, homeAddMode: v ? false : st.homeAddMode })),
+      setLocationMode: (v) => set((st) => ({ locationMode: v, addMode: v ? false : st.addMode, homeAddMode: v ? false : st.homeAddMode })),
+      setHomeAddMode: (v) => set((st) => ({ homeAddMode: v, addMode: v ? false : st.addMode, locationMode: v ? false : st.locationMode })),
+      setCurrentLocation: (loc) => set({ currentLocation: loc, locationMode: false }),
+      addHome: (h) => {
+        const id = h.id ?? crypto.randomUUID();
+        set((st) => ({
+          homes: [...st.homes, { id, name: h.name, lng: h.lng, lat: h.lat }],
+          activeHomeId: st.activeHomeId ?? id, // first home auto-activates
+          homeAddMode: false,
+        }));
+        return id;
+      },
+      updateHome: (id, patch) => set((st) => ({
+        homes: st.homes.map((h) => (h.id === id ? { ...h, ...patch } : h)),
+      })),
+      removeHome: (id) => set((st) => {
+        const homes = st.homes.filter((h) => h.id !== id);
+        return {
+          homes,
+          activeHomeId: st.activeHomeId === id ? (homes[0]?.id ?? null) : st.activeHomeId,
+        };
+      }),
+      setActiveHome: (id) => set({ activeHomeId: id }),
+      toggleCategory: (c) => set((st) => {
+        const next = new Set(st.filters.categories);
+        next.has(c) ? next.delete(c) : next.add(c);
+        return { filters: { ...st.filters, categories: next } };
+      }),
+      toggleTransport: (t) => set((st) => {
+        const next = new Set(st.filters.transports);
+        next.has(t) ? next.delete(t) : next.add(t);
+        return { filters: { ...st.filters, transports: next } };
+      }),
+      setDistrictFilter: (d) => set((st) => ({ filters: { ...st.filters, district: d } })),
+      setDistricts: (list) => set({ districts: list }),
+      setDistrictFeatures: (feats) => set((st) => {
+        // If stations already loaded, tag them with their district now
+        if (st.railwayStations.length && feats.length) {
+          const tagged = st.railwayStations.map((s) =>
+            s.district ? s : { ...s, district: findDistrictName(s.lng, s.lat, feats) }
+          );
+          return { districtFeatures: feats, railwayStations: tagged };
         }
+        return { districtFeatures: feats };
+      }),
+      setSearchPin: (p) => set({ searchPin: p }),
+      flyTo: (lng, lat, zoom) => set({ flyTarget: { lng, lat, zoom, nonce: Date.now() } }),
+      loadRailwayStations: async () => {
+        const status = get().railwayStatus;
+        if (status === "loading" || status === "ready") return;
+        set({ railwayStatus: "loading" });
+        try {
+          const stations = await fetchSouthIndiaStations();
+          // Tag each station with its TN district if we have polygons (for counts)
+          const feats = get().districtFeatures;
+          const tagged = feats.length
+            ? stations.map((s) => ({ ...s, district: findDistrictName(s.lng, s.lat, feats) }))
+            : stations;
+          set({ railwayStations: tagged, railwayStatus: "ready" });
+        } catch (err) {
+          console.warn("[store] loadRailwayStations failed", err);
+          set({ railwayStatus: "error" });
+        }
+      },
+      exportData: () => {
+        const st = get();
+        const payload = {
+          version: 1,
+          exportedAt: new Date().toISOString(),
+          spots: st.spots,
+          homes: st.homes,
+          activeHomeId: st.activeHomeId,
+          currentLocation: st.currentLocation,
+        };
+        return JSON.stringify(payload, null, 2);
+      },
+      importData: (json, mode = "replace") => {
+        let data: unknown;
+        try {
+          data = JSON.parse(json);
+        } catch {
+          return { ok: false, error: "That file is not valid JSON" };
+        }
+        const envelope = TripExport.safeParse(data);
+        if (!envelope.success || (!Array.isArray(envelope.data.spots) && !Array.isArray(envelope.data.homes))) {
+          return { ok: false, error: "That file is not a Vazhi trip export (no spots or homes found)" };
+        }
+        // Each record is validated on its own: a bogus category, coordinates off the
+        // map or a missing id drop that record only, and the count is reported back.
+        const { records: spots, skipped: skippedSpots } = parseRecords(envelope.data.spots, SpotLenient);
+        const { records: homes, skipped: skippedHomes } = parseRecords(envelope.data.homes, HomeLenient);
+        const loc = CurrentLocation.safeParse(envelope.data.currentLocation);
+        const importedLocation = loc.success ? loc.data : null;
+        const importedActive = envelope.data.activeHomeId ?? null;
+
+        if (mode === "replace") {
+          set({
+            spots,
+            homes,
+            activeHomeId: pickActiveHome(importedActive, homes),
+            currentLocation: importedLocation,
+            // The spot that was open may no longer exist.
+            selectedId: null,
+            reviewingId: null,
+            hovered: null,
+          });
+          return { ok: true, spots: spots.length, homes: homes.length, skippedSpots, skippedHomes };
+        }
+
         // merge — keep existing, append new ids only
+        const st = get();
         const spotIds = new Set(st.spots.map((s) => s.id));
         const homeIds = new Set(st.homes.map((h) => h.id));
-        return {
-          spots: [...st.spots, ...validSpots.filter((s) => !spotIds.has(s.id))],
-          homes: [...st.homes, ...validHomes.filter((h) => !homeIds.has(h.id))],
-          activeHomeId: st.activeHomeId ?? (typeof data.activeHomeId === "string" ? data.activeHomeId : (validHomes[0]?.id ?? null)),
-          currentLocation: st.currentLocation ?? data.currentLocation ?? null,
-        };
-      });
-      return { ok: true, spots: validSpots.length, homes: validHomes.length };
-    } catch (err) {
-      return { ok: false, error: err instanceof Error ? err.message : "Parse error" };
-    }
-  },
-}));
-
+        const newSpots = spots.filter((s) => !spotIds.has(s.id));
+        const newHomes = homes.filter((h) => !homeIds.has(h.id));
+        const mergedHomes = [...st.homes, ...newHomes];
+        set({
+          spots: [...st.spots, ...newSpots],
+          homes: mergedHomes,
+          activeHomeId:
+            st.activeHomeId && mergedHomes.some((h) => h.id === st.activeHomeId)
+              ? st.activeHomeId
+              : pickActiveHome(importedActive, mergedHomes),
+          currentLocation: st.currentLocation ?? importedLocation,
+        });
+        return { ok: true, spots: newSpots.length, homes: newHomes.length, skippedSpots, skippedHomes };
+      },
+    }),
+    {
+      name: PERSIST_KEY,
+      version: PERSIST_VERSION,
+      storage: tripStorage,
+      // The server and the first client render both see an empty trip, so React
+      // hydrates cleanly and never flashes the sample spots. TripPersistence calls
+      // `useTripStore.persist.rehydrate()` right after React has hydrated.
+      skipHydration: true,
+      partialize: (s): PersistedTripState => ({
+        spots: s.spots,
+        homes: s.homes,
+        activeHomeId: s.activeHomeId,
+        currentLocation: s.currentLocation,
+        filters: {
+          categories: [...s.filters.categories],
+          transports: [...s.filters.transports],
+          showCompleted: s.filters.showCompleted,
+          district: s.filters.district,
+        },
+      }),
+      // Called only when the stored version differs from PERSIST_VERSION. Version 0
+      // never shipped (persistence arrived with v1), so there is nothing to reshape
+      // yet; future bumps transform `persisted` step by step here, and the tolerant
+      // decoder then validates whatever comes out.
+      migrate: (persisted, fromVersion) => {
+        if (fromVersion > PERSIST_VERSION) {
+          console.warn(`[store] saved trip is from a newer app version (${fromVersion}); loading what is recognised`);
+        }
+        return decodePersisted(persisted).state;
+      },
+      merge: mergePersisted,
+      onRehydrateStorage: () => (_state, error) => {
+        if (error) handleRehydrateFailure(error);
+      },
+    },
+  ),
+);

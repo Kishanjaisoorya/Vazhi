@@ -3,7 +3,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import maplibregl, { Map as MlMap } from "maplibre-gl";
 import { MapboxOverlay } from "@deck.gl/mapbox";
-import { IconLayer, ScatterplotLayer, GeoJsonLayer, TextLayer } from "@deck.gl/layers";
+import { IconLayer, ScatterplotLayer, GeoJsonLayer, TextLayer, type IconLayerProps } from "@deck.gl/layers";
+import type { Layer } from "deck.gl";
 import { DARK_STYLE } from "@/lib/mapStyle";
 import { TN_BOUNDS, TN_CENTER, type Spot } from "@/lib/types";
 import { useTripStore } from "@/lib/store";
@@ -262,7 +263,7 @@ export function MapShell() {
     if (!overlay) return;
 
     // ── District choropleth (Deck.gl GPU polygons + GPU text labels) ──────
-    const districtLayers: object[] = [];
+    const districtLayers: Layer[] = [];
     if (districtGeo) {
       const hoveredName = hoveredDistrict?.name ?? null;
       const selected = filters.district;
@@ -371,7 +372,9 @@ export function MapShell() {
       id: "spots",
       data: visibleSpots,
       pickable: true,
-      iconAtlas: buildIconAtlas(),
+      // deck.gl accepts any TextureSource (a canvas included) here at runtime; its
+      // prop type only names luma's Texture class, hence the cast.
+      iconAtlas: buildIconAtlas() as unknown as IconLayerProps["iconAtlas"],
       iconMapping: ICON_MAPPING,
       getIcon: (d) => `${d.category}-${d.status}`,
       getPosition: (d) => [d.lng, d.lat],

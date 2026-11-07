@@ -9,6 +9,8 @@ import { useRef, useState } from "react";
 import { format } from "date-fns";
 import { TodoList } from "./TodoList";
 import { haversineKm, formatKm } from "@/lib/distance";
+import { downscaleImage } from "@/lib/images";
+import { notify } from "@/lib/notices";
 
 export function SpotDrawer({ id }: { id: string }) {
   const spot = useTripStore((s) => s.spots.find((x) => x.id === id));
@@ -23,11 +25,20 @@ export function SpotDrawer({ id }: { id: string }) {
   const [picking, setPicking] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
-  const onPhotoChosen = (file: File | undefined) => {
+  const onPhotoChosen = async (file: File | undefined) => {
     if (!spot || !file) return;
-    const reader = new FileReader();
-    reader.onload = () => update(spot.id, { photo: String(reader.result) });
-    reader.readAsDataURL(file);
+    try {
+      // Downscale before storing: a raw phone photo is several MB of base64 and
+      // would blow the localStorage budget on its own.
+      const photo = await downscaleImage(file);
+      update(spot.id, { photo });
+    } catch (err) {
+      notify({
+        tag: "photo",
+        kind: "error",
+        text: `Couldn't add that photo. ${err instanceof Error ? err.message : ""}`.trim(),
+      });
+    }
   };
 
   if (!spot) return null;

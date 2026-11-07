@@ -192,6 +192,7 @@ Click the **Data** button in the top-left HUD to export. The file looks like thi
 
 - **Merge** (default, safe): adds new entries without touching existing ones (dedup by `id`).
 - **Replace**: wipes current data and loads the file. Asks for confirmation.
+- Records are validated one by one. A spot or home with an unknown `category`/`transport`, coordinates outside the map, or a missing `id` is skipped and counted in the confirmation toast; the rest of the file still loads.
 
 ---
 
@@ -207,7 +208,7 @@ Click the **Data** button in the top-left HUD to export. The file looks like thi
 ## ⚠️ Notes & caveats
 
 - React 19 is still RC — `--legacy-peer-deps` is required.
-- State is **in-memory only** (no localStorage). Use the **Export** button before closing the tab to save your trip — then re-import next time.
+- Your trip is saved in the browser's **localStorage** (key `vazhi-trip`) and restored on reload. Photos are downscaled to 1280 px JPEGs before saving; if storage still fills up (browsers allow roughly 5 MB), the app tells you instead of silently dropping the change. Clearing site data wipes it, so **Export** now and then.
 - Nominatim is rate-limited (~1 req/sec). For heavy use, host your own or proxy via Mapbox.
 - Geolocation requires **HTTPS** or `localhost`.
 

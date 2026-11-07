@@ -4,6 +4,8 @@ import { motion } from "framer-motion";
 import { useRef, useState } from "react";
 import { ImagePlus, PartyPopper, Star, X } from "lucide-react";
 import { useTripStore } from "@/lib/store";
+import { downscaleImage } from "@/lib/images";
+import { notify } from "@/lib/notices";
 
 export function ReviewModal({ id }: { id: string }) {
   const spot = useTripStore((s) => s.spots.find((x) => x.id === id));
@@ -18,18 +20,32 @@ export function ReviewModal({ id }: { id: string }) {
   if (!spot) return null;
   const gallery = spot.gallery ?? [];
 
-  const onPhotos = (files: FileList | null) => {
+  const onPhotos = async (files: FileList | null) => {
     if (!files?.length) return;
-    Promise.all(
-      Array.from(files).map(
-        (f) =>
-          new Promise<string>((res) => {
-            const r = new FileReader();
-            r.onload = () => res(String(r.result));
-            r.readAsDataURL(f);
-          })
-      )
-    ).then((urls) => update(spot.id, { gallery: [...gallery, ...urls] }));
+    const picked = Array.from(files);
+    const urls: string[] = [];
+    let failed = 0;
+    // One at a time: decoding several 12 MP photos in parallel spikes memory on phones.
+    for (const f of picked) {
+      try {
+        urls.push(await downscaleImage(f));
+      } catch (err) {
+        failed += 1;
+        console.warn("[ReviewModal] photo skipped", err);
+      }
+    }
+    if (urls.length) {
+      // Re-read the gallery: another batch may have landed while these were encoding.
+      const latest = useTripStore.getState().spots.find((x) => x.id === spot.id)?.gallery ?? [];
+      update(spot.id, { gallery: [...latest, ...urls] });
+    }
+    if (failed) {
+      notify({
+        tag: "photo",
+        kind: "error",
+        text: `${failed} of ${picked.length} photo${picked.length === 1 ? "" : "s"} couldn't be added (unsupported format?).`,
+      });
+    }
   };
 
   const save = () => {

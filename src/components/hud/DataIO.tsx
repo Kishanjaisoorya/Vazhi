@@ -1,11 +1,11 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Download, Upload, ChevronDown, Check, AlertCircle } from "lucide-react";
 import { useTripStore } from "@/lib/store";
 
-type Toast = { kind: "ok" | "err"; msg: string } | null;
+type Toast = { kind: "ok" | "warn" | "err"; msg: string } | null;
 
 export function DataIO() {
   const exportData = useTripStore((s) => s.exportData);
@@ -17,6 +17,10 @@ export function DataIO() {
   const [open, setOpen] = useState(false);
   const [importMode, setImportMode] = useState<"replace" | "merge">("merge");
   const [toast, setToast] = useState<Toast>(null);
+  const toastTimer = useRef<number | null>(null);
+  useEffect(() => () => {
+    if (toastTimer.current !== null) window.clearTimeout(toastTimer.current);
+  }, []);
 
   const handleExport = () => {
     const json = exportData();
@@ -26,8 +30,13 @@ export function DataIO() {
     const stamp = new Date().toISOString().slice(0, 10);
     a.href = url;
     a.download = `tn-trip-${stamp}.json`;
+    a.style.display = "none";
+    // Some browsers ignore clicks on anchors that are not in the document, and
+    // revoking the URL synchronously can cancel the download before it starts.
+    document.body.appendChild(a);
     a.click();
-    URL.revokeObjectURL(url);
+    a.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
     flash({ kind: "ok", msg: `Exported ${spotsCount} spots, ${homesCount} homes` });
     setOpen(false);
   };
@@ -48,7 +57,11 @@ export function DataIO() {
       const text = await file.text();
       const res = importData(text, importMode);
       if (res.ok) {
-        flash({ kind: "ok", msg: `Imported ${res.spots} spots, ${res.homes} homes` });
+        const parts = [`Imported ${res.spots} spots, ${res.homes} homes`];
+        if (res.skippedSpots) parts.push(`${res.skippedSpots} invalid spot${res.skippedSpots === 1 ? "" : "s"} skipped`);
+        if (res.skippedHomes) parts.push(`${res.skippedHomes} invalid home${res.skippedHomes === 1 ? "" : "s"} skipped`);
+        const skipped = res.skippedSpots + res.skippedHomes > 0;
+        flash({ kind: skipped ? "warn" : "ok", msg: parts.join(" · ") }, skipped ? 6000 : undefined);
         setOpen(false);
       } else {
         flash({ kind: "err", msg: res.error });
@@ -58,9 +71,10 @@ export function DataIO() {
     }
   };
 
-  const flash = (t: Toast) => {
+  const flash = (t: Toast, ms = 2800) => {
     setToast(t);
-    window.setTimeout(() => setToast(null), 2800);
+    if (toastTimer.current !== null) window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => setToast(null), ms);
   };
 
   return (
@@ -143,7 +157,9 @@ export function DataIO() {
             className={`absolute mt-2 left-0 px-3 py-1.5 rounded-md text-xs shadow-md flex items-center gap-1.5 ${
               toast.kind === "ok"
                 ? "bg-emerald-50 text-emerald-800 border border-emerald-200"
-                : "bg-rose-50 text-rose-700 border border-rose-200"
+                : toast.kind === "warn"
+                  ? "bg-amber-50 text-amber-800 border border-amber-200"
+                  : "bg-rose-50 text-rose-700 border border-rose-200"
             }`}
             style={{ top: "100%" }}
           >
