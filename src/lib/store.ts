@@ -346,12 +346,12 @@ export const useTripStore = create<State>()(
       setActiveHome: (id) => set({ activeHomeId: id }),
       toggleCategory: (c) => set((st) => {
         const next = new Set(st.filters.categories);
-        next.has(c) ? next.delete(c) : next.add(c);
+        if (next.has(c)) next.delete(c); else next.add(c);
         return { filters: { ...st.filters, categories: next } };
       }),
       toggleTransport: (t) => set((st) => {
         const next = new Set(st.filters.transports);
-        next.has(t) ? next.delete(t) : next.add(t);
+        if (next.has(t)) next.delete(t); else next.add(t);
         return { filters: { ...st.filters, transports: next } };
       }),
       setDistrictFilter: (d) => set((st) => ({ filters: { ...st.filters, district: d } })),

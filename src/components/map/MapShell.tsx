@@ -508,7 +508,6 @@ export function MapShell() {
   }, [visibleSpots, hoveredId, railwayStations, filters, districtGeo, hoveredDistrict, addMode, locationMode, homeAddMode]);
 
   // Update cursor when a placing mode toggles
-  // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { applyCursor(); }, [addMode, locationMode, homeAddMode]);
 
   // A spot that just got filtered out must not leave its hover card frozen on screen.
