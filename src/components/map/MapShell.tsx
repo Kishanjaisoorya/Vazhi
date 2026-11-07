@@ -1,14 +1,15 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import maplibregl, { Map as MlMap } from "maplibre-gl";
+import maplibregl, { Map as MlMap, type PaddingOptions } from "maplibre-gl";
+import type { Layer } from "@deck.gl/core";
 import { MapboxOverlay } from "@deck.gl/mapbox";
 import { IconLayer, ScatterplotLayer, GeoJsonLayer, TextLayer } from "@deck.gl/layers";
-import { DARK_STYLE } from "@/lib/mapStyle";
+import { BASEMAP_STYLE_URL, deferBasemapLabels } from "@/lib/mapStyle";
 import { TN_BOUNDS, TN_CENTER, type Spot } from "@/lib/types";
 import { useTripStore } from "@/lib/store";
 import { buildIconAtlas, ICON_MAPPING } from "./iconAtlas";
-import { extractDistrictNames, findDistrictName, findFeatureByName, featureName, pointInFeature, type DistrictFeature } from "@/lib/geo";
+import { extractDistrictNames, findDistrictName, findFeatureByName, featureName, labelAnchor, pointInFeature, type DistrictFeature } from "@/lib/geo";
 
 // Served from /public for instant, offline-friendly loading. Falls back to the
 // upstream GitHub copy only if the local file is missing.
@@ -30,7 +31,7 @@ const NEUTRAL_FILL = "#AEC0AC";
 
 const DISTRICT_ZONES: Record<string, keyof typeof ZONE_COLORS> = {
   // North-east
-  chennai: "north", tiruvallur: "north", chengalpattu: "north", kancheepuram: "north",
+  chennai: "north", tiruvallur: "north", thiruvallur: "north", chengalpattu: "north", kancheepuram: "north",
   kanchipuram: "north", ranipet: "north", vellore: "north", tirupathur: "north",
   tirupattur: "north", tiruvannamalai: "north", krishnagiri: "north",
   // West
@@ -41,7 +42,7 @@ const DISTRICT_ZONES: Record<string, keyof typeof ZONE_COLORS> = {
   pudukkottai: "central", dindigul: "central", theni: "central",
   // Delta / east coast
   cuddalore: "delta", kallakurichi: "delta", villupuram: "delta", viluppuram: "delta",
-  thanjavur: "delta", tiruvarur: "delta", nagapattinam: "delta", mayiladuthurai: "delta",
+  thanjavur: "delta", tiruvarur: "delta", thiruvarur: "delta", nagapattinam: "delta", mayiladuthurai: "delta",
   // South
   madurai: "south", sivaganga: "south", sivagangai: "south", ramanathapuram: "south",
   virudhunagar: "south", tirunelveli: "south", tenkasi: "south", thoothukudi: "south",
@@ -62,19 +63,34 @@ function hexToRgb(hex: string): [number, number, number] {
 function zoneRGB(name?: string): [number, number, number] {
   return hexToRgb(zoneColor(name));
 }
-// A representative label anchor (mean of the outer-ring vertices) per feature.
-function labelAnchor(feature: DistrictFeature): [number, number] | null {
-  const geom = feature.geometry as { type: string; coordinates: unknown };
-  let x = 0, y = 0, n = 0;
-  const polys =
-    geom.type === "Polygon"
-      ? [geom.coordinates as number[][][]]
-      : (geom.coordinates as number[][][][]);
-  for (const poly of polys) {
-    const ring = poly[0];
-    for (const pt of ring) { x += pt[0]; y += pt[1]; n++; }
-  }
-  return n ? [x / n, y / n] : null;
+// Diameter of the `.home-marker .home-pin` circle in globals.css (px).
+const HOME_PIN_SIZE = 26;
+
+// ── HUD-aware framing ─────────────────────────────────────────────
+// The floating HUD covers the map's edges: a ~260px control stack down the
+// left, the search bar + filter pills along the top and the FAB bottom-right.
+// fitBounds() gets these insets (plus a little breathing room) so the whole
+// state — Chennai and Thiruvallur included — lands in the uncovered area.
+const HUD_INSETS = { top: 130, left: 280, right: 60, bottom: 60 } as const;
+
+function hudPadding(map: MlMap, breathingRoom = 0): PaddingOptions {
+  const { clientWidth: w, clientHeight: h } = map.getContainer();
+  const pad = {
+    top: HUD_INSETS.top + breathingRoom,
+    bottom: HUD_INSETS.bottom + breathingRoom,
+    left: HUD_INSETS.left + breathingRoom,
+    right: HUD_INSETS.right + breathingRoom,
+  };
+  // On small viewports the full insets would swallow the map (and MapLibre
+  // refuses to fit when padding exceeds the canvas), so shrink them until at
+  // least half of each dimension is left for the map itself.
+  const scale = Math.min(1, w / 2 / (pad.left + pad.right), h / 2 / (pad.top + pad.bottom));
+  return {
+    top: pad.top * scale,
+    bottom: pad.bottom * scale,
+    left: pad.left * scale,
+    right: pad.right * scale,
+  };
 }
 
 export function MapShell() {
@@ -140,21 +156,18 @@ export function MapShell() {
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
 
-    const el = containerRef.current;
-    const rect = el.getBoundingClientRect();
-    console.log("[MapShell] init — container size:", rect.width, "x", rect.height);
-    if (rect.width === 0 || rect.height === 0) {
-      console.error("[MapShell] container has zero size — map will not render. Check parent CSS.");
-    }
-
     const map = new maplibregl.Map({
-      container: el,
-      style: DARK_STYLE,
+      container: containerRef.current,
+      style: BASEMAP_STYLE_URL,
       center: TN_CENTER,
       zoom: 6.4,
       minZoom: 5.5,
       maxZoom: 19,
-      maxBounds: [[74, 6], [83, 16]],
+      // Keep the camera over South India. The box is deliberately much wider
+      // than the state: MapLibre zooms in whenever the viewport is wider than
+      // maxBounds, which on a 16:9 desktop (~12° of longitude at the fitted
+      // zoom) would override fitBounds() and push the north under the HUD.
+      maxBounds: [[68, 2], [90, 20]],
       attributionControl: { compact: true },
       pitchWithRotate: false,
       dragRotate: false,
@@ -162,14 +175,15 @@ export function MapShell() {
     mapRef.current = map;
 
     map.on("error", (e) => {
-      // Surface tile/style errors that would otherwise be silent
-      console.error("[MapLibre]", e.error?.message || e);
+      // Surface tile/style failures that would otherwise be silent. A warning
+      // rather than console.error so a flaky tile doesn't raise the dev overlay.
+      console.warn("[MapLibre]", e.error?.message || e);
     });
 
-    map.on("styledata", () => console.log("[MapLibre] styledata"));
-    map.on("load", async () => {
-      console.log("[MapLibre] map loaded ✓");
+    // Hide the basemap's own labels at state/district zooms — see mapStyle.ts.
+    map.on("style.load", () => deferBasemapLabels(map));
 
+    map.on("load", async () => {
       // 1. Initialise the Deck.gl overlay in NON-interleaved mode. Interleaved
       //    mode shares MapLibre's GL context and silently breaks the GeoJSON
       //    tiler worker, so district polygons render 0 features (blank map).
@@ -180,7 +194,7 @@ export function MapShell() {
       map.addControl(overlay as unknown as maplibregl.IControl);
       overlayRef.current = overlay;
       pushLayers();
-      map.fitBounds(TN_BOUNDS, { padding: 60, duration: 1400, essential: true });
+      map.fitBounds(TN_BOUNDS, { padding: hudPadding(map, 20), duration: 1400, essential: true });
 
       // 2. Fetch TN district GeoJSON (data only — does not touch the tiler).
       try {
@@ -198,7 +212,6 @@ export function MapShell() {
         // Save features for point-in-polygon lookups + populate the district registry
         districtFeaturesRef.current = (geo.features ?? []) as DistrictFeature[];
         const allNames = extractDistrictNames(districtFeaturesRef.current);
-        console.log(`[Districts] loaded ${districtFeaturesRef.current.length} features, ${allNames.length} names`);
         useTripStore.getState().setDistricts(allNames);
         useTripStore.getState().setDistrictFeatures(districtFeaturesRef.current);
 
@@ -262,7 +275,7 @@ export function MapShell() {
     if (!overlay) return;
 
     // ── District choropleth (Deck.gl GPU polygons + GPU text labels) ──────
-    const districtLayers: object[] = [];
+    const districtLayers: Layer[] = [];
     if (districtGeo) {
       const hoveredName = hoveredDistrict?.name ?? null;
       const selected = filters.district;
@@ -335,7 +348,8 @@ export function MapShell() {
         }),
       );
 
-      // Crisp district name labels (with a white halo) at each polygon's anchor
+      // Crisp district name labels (with a white halo), anchored at each
+      // district's pole of inaccessibility so the text always sits inside it.
       const labelData = districtGeo.features
         .map((f) => {
           const pos = labelAnchor(f);
@@ -447,8 +461,13 @@ export function MapShell() {
     });
   };
 
-  // Re-push on data change
-  useEffect(() => { pushLayers(); /* eslint-disable-next-line */ }, [visibleSpots, hoveredId, railwayStations, filters, districtGeo, hoveredDistrict, addMode, locationMode, homeAddMode]);
+  // Re-push on data change. pushLayers() is recreated every render and reads
+  // the latest state through its closure, so the trigger list is the data it
+  // draws rather than the function itself.
+  useEffect(() => {
+    pushLayers();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visibleSpots, hoveredId, railwayStations, filters, districtGeo, hoveredDistrict, addMode, locationMode, homeAddMode]);
 
   // Update cursor when add mode toggles
   useEffect(() => {
@@ -539,7 +558,10 @@ export function MapShell() {
           ev.stopPropagation();
           useTripStore.getState().setActiveHome(h.id);
         });
-        marker = new maplibregl.Marker({ element: el, anchor: "bottom" })
+        // The element is a column (pin circle, then the name label), so anchor
+        // its top edge and lift it by half the pin: the circle's centre — not
+        // the label's bottom edge — then sits on the coordinate.
+        marker = new maplibregl.Marker({ element: el, anchor: "top", offset: [0, -HOME_PIN_SIZE / 2] })
           .setLngLat([h.lng, h.lat])
           .addTo(m);
         homeMarkersRef.current.set(h.id, marker);
@@ -561,7 +583,8 @@ export function MapShell() {
     m.flyTo({ center: [flyTarget.lng, flyTarget.lat], zoom: flyTarget.zoom ?? 13, duration: 1200, essential: true });
   }, [flyTarget]);
 
-  // Show / move / remove the search-result marker.
+  // Show / move / remove the search-result marker. (All MapLibre markers and
+  // popups are lifted above the deck.gl overlay by a rule in globals.css.)
   useEffect(() => {
     const m = mapRef.current;
     if (!m) return;
@@ -580,13 +603,6 @@ export function MapShell() {
       searchMarkerRef.current.setLngLat([searchPin.lng, searchPin.lat]);
       searchMarkerRef.current.getPopup()?.setText(searchPin.label);
     }
-    // The Deck.gl district overlay paints inside a control container at
-    // z-index 2, which would otherwise wash the amber pin out under the
-    // selected/hovered district colour. Lift the marker + popup above it.
-    const markerEl = searchMarkerRef.current.getElement();
-    if (markerEl) markerEl.style.zIndex = "5";
-    const popupEl = searchMarkerRef.current.getPopup()?.getElement();
-    if (popupEl) popupEl.style.zIndex = "5";
   }, [searchPin]);
 
   // React to district filter changes: fly to the selected district (the visual
@@ -598,7 +614,7 @@ export function MapShell() {
     if (!m || !feats) return;
 
     if (!districtFilter) {
-      m.fitBounds(TN_BOUNDS, { padding: 60, duration: 1000, essential: true });
+      m.fitBounds(TN_BOUNDS, { padding: hudPadding(m, 20), duration: 1000, essential: true });
       return;
     }
 
@@ -607,7 +623,7 @@ export function MapShell() {
     const target = feats.find((f) => nameKeys.some((k) => f.properties[k] === districtFilter));
     if (target) {
       const [[minX, minY], [maxX, maxY]] = bboxOfFeature(target);
-      m.fitBounds([[minX, minY], [maxX, maxY]], { padding: 80, duration: 1100, essential: true, maxZoom: 11 });
+      m.fitBounds([[minX, minY], [maxX, maxY]], { padding: hudPadding(m, 40), duration: 1100, essential: true, maxZoom: 11 });
     }
   }, [districtFilter]);
 

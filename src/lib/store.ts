@@ -13,6 +13,11 @@ type Filters = {
   district: string | null; // null = all
 };
 
+/** What callers hand to addSpot: a Spot whose per-place lists may be omitted
+ *  (the store fills them with the empty defaults below). */
+export type NewSpot = Omit<Spot, "packingList" | "todoList" | "gallery"> &
+  Partial<Pick<Spot, "packingList" | "todoList" | "gallery">>;
+
 export type Home = {
   id: string;
   name: string;
@@ -40,7 +45,7 @@ type State = {
   searchPin: { lng: number; lat: number; label: string; district?: string } | null;
   flyTarget: { lng: number; lat: number; zoom?: number; nonce: number } | null;
   // actions
-  addSpot: (s: Spot) => void;
+  addSpot: (s: NewSpot) => void;
   updateSpot: (id: string, patch: Partial<Spot>) => void;
   removeSpot: (id: string) => void;
   toggleStatus: (id: string) => void;
@@ -70,7 +75,11 @@ type State = {
 
 const baseDefaults = { packingList: [], todoList: [], gallery: [] };
 
-export const useTripStore = create<State>((set) => ({
+// Read live state through the creator's `get`, never `useTripStore.getState()`:
+// referencing the store inside its own initializer makes TypeScript infer
+// `useTripStore` as `any` (TS7022), which turns every `useTripStore((s) => …)`
+// selector in the components into an implicit any.
+export const useTripStore = create<State>((set, get) => ({
   spots: [
     { id: "1", name: "Meenakshi Temple", lng: 78.1198, lat: 9.9195, category: "temple", transport: "car", status: "pending", ...baseDefaults },
     { id: "2", name: "Marina Beach", lng: 80.2824, lat: 13.0500, category: "shopping", transport: "walk", status: "completed", ...baseDefaults },
@@ -142,16 +151,17 @@ export const useTripStore = create<State>((set) => ({
   setActiveHome: (id) => set({ activeHomeId: id }),
   toggleCategory: (c) => set((st) => {
     const next = new Set(st.filters.categories);
-    next.has(c) ? next.delete(c) : next.add(c);
+    if (next.has(c)) next.delete(c); else next.add(c);
     return { filters: { ...st.filters, categories: next } };
   }),
   toggleTransport: (t) => set((st) => {
     const next = new Set(st.filters.transports);
-    next.has(t) ? next.delete(t) : next.add(t);
+    if (next.has(t)) next.delete(t); else next.add(t);
     return { filters: { ...st.filters, transports: next } };
   }),
   setDistrictFilter: (d) => set((st) => ({ filters: { ...st.filters, district: d } })),
-  setDistricts: (list) => set({ districts: list }),  setDistrictFeatures: (feats) => set((st) => {
+  setDistricts: (list) => set({ districts: list }),
+  setDistrictFeatures: (feats) => set((st) => {
     // If stations already loaded, tag them with their district now
     if (st.railwayStations.length && feats.length) {
       const tagged = st.railwayStations.map((s) =>
@@ -164,13 +174,13 @@ export const useTripStore = create<State>((set) => ({
   setSearchPin: (p) => set({ searchPin: p }),
   flyTo: (lng, lat, zoom) => set({ flyTarget: { lng, lat, zoom, nonce: Date.now() } }),
   loadRailwayStations: async () => {
-    const st = useTripStore.getState();
+    const st = get();
     if (st.railwayStatus === "loading" || st.railwayStatus === "ready") return;
     set({ railwayStatus: "loading" });
     try {
       const stations = await fetchSouthIndiaStations();
       // Tag each station with its TN district if we have polygons (for counts)
-      const feats = useTripStore.getState().districtFeatures;
+      const feats = get().districtFeatures;
       const tagged = feats.length
         ? stations.map((s) => ({ ...s, district: findDistrictName(s.lng, s.lat, feats) }))
         : stations;
@@ -181,7 +191,7 @@ export const useTripStore = create<State>((set) => ({
     }
   },
   exportData: () => {
-    const st = useTripStore.getState();
+    const st = get();
     const payload = {
       version: 1,
       exportedAt: new Date().toISOString(),

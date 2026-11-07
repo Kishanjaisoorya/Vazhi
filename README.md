@@ -8,6 +8,7 @@ Built with **Next.js 15 (App Router) · React 19 · MapLibre GL · Deck.gl 9 · 
 
 ## ✨ What's new
 
+- **Keyless vector basemap** — the map uses [OpenFreeMap](https://openfreemap.org)'s Positron style (OpenStreetMap data, no API key), so roads, towns and street names render everywhere. The basemap's own labels only appear from zoom 9, keeping the district labels as the primary text at state level.
 - **Place search (TN-only, district-aware)** — a search bar at the top-center finds any place in Tamil Nadu via OpenStreetMap. Select a district first and the search is automatically limited to that district. Picking a result flies the map there, drops a labeled pin, and offers a one-tap **Add** to save it as a trip spot.
 - **Much faster map load** — the district geometry is pre-simplified (8.45 MB → 0.38 MB), so the map appears almost instantly instead of taking ~1 minute.
 - **Clearer placing experience** — while dropping a spot / home / location, district fills and labels fade back so the basemap and existing pins stay readable.
@@ -94,7 +95,7 @@ Open <http://localhost:3000> in your browser. You should see the Tamil Nadu map 
 |---|---|
 | `ERESOLVE could not resolve` on `npm install` | You forgot `--legacy-peer-deps`. React 19 RC needs it. |
 | `Error: Cannot find module 'next'` | `node_modules` is missing — re-run install. |
-| Map is blank | Check the browser console for `[MapLibre]` and `[Districts]` logs. Most often it's a network block on `tile.openstreetmap.org` (corporate proxy). |
+| Map is blank | Check the browser console for `[MapLibre]` warnings. Most often it's a network block on `tiles.openfreemap.org` (corporate proxy). |
 | Geolocation never returns | The page must be served over **HTTPS** or from **localhost**. `http://192.168.x.x:3000` won't work — Chrome blocks it. |
 | `railway_status: "error"` in console | Make sure `public/india_railway_stations.geojson` (~4 MB) is present. It ships with the repo. |
 
@@ -153,7 +154,7 @@ vazhi/
 │     ├─ geocode.ts         # Nominatim place search, bounded to Tamil Nadu
 │     ├─ distance.ts        # Haversine
 │     ├─ railway.ts         # Local stations loader
-│     └─ mapStyle.ts        # MapLibre style
+│     └─ mapStyle.ts        # Basemap style URL + label zoom rule
 ├─ scripts/
 │  └─ simplify-districts.mjs  # One-off: shrink the district GeoJSON (Douglas–Peucker)
 ├─ package.json
@@ -199,7 +200,7 @@ Click the **Data** button in the top-left HUD to export. The file looks like thi
 
 - **District polygons** — [`datta07/INDIAN-SHAPEFILES`](https://github.com/datta07/INDIAN-SHAPEFILES) (38 TN districts)
 - **Railway stations** — Bundled GeoJSON, filtered to South India (TN, KL, KA, AP, TG, PY, GA)
-- **Basemap tiles** — [OpenStreetMap](https://www.openstreetmap.org) (raster, no API key)
+- **Basemap** — [OpenFreeMap](https://openfreemap.org) Positron style: vector tiles in the [OpenMapTiles](https://www.openmaptiles.org/) schema, data © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors. No API key, no usage limits.
 - **Geocoding** — [Nominatim](https://nominatim.org), bounded to Tamil Nadu
 
 ---
