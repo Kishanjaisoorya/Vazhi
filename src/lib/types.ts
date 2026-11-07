@@ -49,3 +49,7 @@ export type Spot = z.infer<typeof Spot>;
 export const TN_BOUNDS: [number, number, number, number] = [76.2, 8.05, 80.35, 13.6];
 export const TN_CENTER: [number, number] = [78.2, 11.0];
 
+
+/** Defaults for a freshly created spot — shared by the map-click drop and the search "Add" path. */
+export const DEFAULT_SPOT_CATEGORY: Category = "temple";
+export const DEFAULT_SPOT_TRANSPORT: Transport = "car";

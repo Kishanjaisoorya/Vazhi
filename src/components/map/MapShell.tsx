@@ -3,10 +3,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import maplibregl, { Map as MlMap } from "maplibre-gl";
 import { MapboxOverlay } from "@deck.gl/mapbox";
-import { IconLayer, ScatterplotLayer, GeoJsonLayer, TextLayer } from "@deck.gl/layers";
+import { IconLayer, ScatterplotLayer, GeoJsonLayer, TextLayer, type IconLayerProps } from "@deck.gl/layers";
+import type { Layer } from "deck.gl";
 import { DARK_STYLE } from "@/lib/mapStyle";
-import { TN_BOUNDS, TN_CENTER, type Spot } from "@/lib/types";
+import { DEFAULT_SPOT_CATEGORY, DEFAULT_SPOT_TRANSPORT, TN_BOUNDS, TN_CENTER, type Spot } from "@/lib/types";
 import { useTripStore } from "@/lib/store";
+import { openNewSpot } from "@/lib/revealSpot";
 import { buildIconAtlas, ICON_MAPPING } from "./iconAtlas";
 import { extractDistrictNames, findDistrictName, findFeatureByName, featureName, pointInFeature, type DistrictFeature } from "@/lib/geo";
 
@@ -99,6 +101,7 @@ export function MapShell() {
   const hoveredId = useTripStore((s) => s.hovered?.id ?? null);
   const flyTarget = useTripStore((s) => s.flyTarget);
   const searchPin = useTripStore((s) => s.searchPin);
+  const selectedId = useTripStore((s) => s.selectedId);
 
   const locationMarkerRef = useRef<maplibregl.Marker | null>(null);
   const homeMarkersRef = useRef<Map<string, maplibregl.Marker>>(new Map());
@@ -114,6 +117,19 @@ export function MapShell() {
   const [districtGeo, setDistrictGeo] = useState<{ features: DistrictFeature[] } | null>(null);
   const [hoveredDistrict, setHoveredDistrict] = useState<{ name: string; x: number; y: number } | null>(null);
 
+  // One place decides the canvas cursor: a placing mode wins (crosshair), then
+  // any hovered pickable — spot pin, station or district — shows a pointer.
+  // (Each layer only knows its own hover state, so they report into this ref.)
+  const hoverRef = useRef({ spot: false, station: false, district: false });
+  const placingRef = useRef(false);
+  placingRef.current = addMode || locationMode || homeAddMode;
+  const applyCursor = () => {
+    const canvas = mapRef.current?.getCanvas();
+    if (!canvas) return;
+    const h = hoverRef.current;
+    canvas.style.cursor = placingRef.current ? "crosshair" : h.spot || h.station || h.district ? "pointer" : "";
+  };
+
   const visibleSpots = useMemo(() => {
     // Resolve selected district polygon (if any) for border-based filtering
     const feats = districtFeaturesRef.current;
@@ -122,6 +138,8 @@ export function MapShell() {
       : undefined;
 
     return spots.filter((s) => {
+      // The spot being edited is always drawn, so its drawer never points at an invisible pin.
+      if (s.id === selectedId) return true;
       if (!filters.categories.has(s.category)) return false;
       if (!filters.transports.has(s.transport)) return false;
       if (!filters.showCompleted && s.status === "completed") return false;
@@ -134,7 +152,7 @@ export function MapShell() {
     });
     // districtsLoaded forces a re-eval once features arrive
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [spots, filters, districtsLoaded]);
+  }, [spots, filters, selectedId, districtsLoaded]);
 
   // Init map once
   useEffect(() => {
@@ -167,6 +185,15 @@ export function MapShell() {
     });
 
     map.on("styledata", () => console.log("[MapLibre] styledata"));
+
+    // Any camera move (flyTo / fitBounds / drag) invalidates hover cards: the
+    // pointer no longer sits over what it was hovering, and no new hover event
+    // arrives until it moves again.
+    map.on("movestart", () => {
+      const st = useTripStore.getState();
+      if (st.hovered) st.setHovered(null);
+      setHoveredDistrict((prev) => (prev ? null : prev));
+    });
     map.on("load", async () => {
       console.log("[MapLibre] map loaded ✓");
 
@@ -220,7 +247,8 @@ export function MapShell() {
       }
     });
 
-    // Add-mode click handler
+    // Map click: placing modes drop things; otherwise a click on the open map
+    // is the drawer's "outside click".
     map.on("click", (e) => {
       const st = useTripStore.getState();
       const { lng, lat } = e.lngLat;
@@ -236,20 +264,31 @@ export function MapShell() {
         return;
       }
 
-      if (!st.addMode) return;
+      if (!st.addMode) {
+        // Close the drawer — unless the click landed on a pin, which Deck.gl's
+        // own onClick turns into a selection.
+        if (st.selectedId) {
+          const hit = overlayRef.current?.pickObject({ x: e.point.x, y: e.point.y, radius: 6, layerIds: ["spots"] });
+          if (!hit) st.setSelected(null);
+        }
+        return;
+      }
+
       const district = districtFeaturesRef.current
         ? findDistrictName(lng, lat, districtFeaturesRef.current)
         : undefined;
+      const id = crypto.randomUUID();
       addSpot({
-        id: crypto.randomUUID(),
+        id,
         name: "New Spot",
         lng, lat,
-        category: "hills",
-        transport: "car",
+        category: DEFAULT_SPOT_CATEGORY,
+        transport: DEFAULT_SPOT_TRANSPORT,
         status: "pending",
         district,
       });
       setAddMode(false);
+      openNewSpot(id); // open its drawer right away; warn if the filters would hide it
     });
 
     return () => { map.remove(); mapRef.current = null; overlayRef.current = null; };
@@ -262,7 +301,7 @@ export function MapShell() {
     if (!overlay) return;
 
     // ── District choropleth (Deck.gl GPU polygons + GPU text labels) ──────
-    const districtLayers: object[] = [];
+    const districtLayers: Layer[] = [];
     if (districtGeo) {
       const hoveredName = hoveredDistrict?.name ?? null;
       const selected = filters.district;
@@ -311,14 +350,11 @@ export function MapShell() {
                 prev?.name === name && prev.x === info.x && prev.y === info.y
                   ? prev
                   : { name, x: info.x, y: info.y });
-              const canvas = mapRef.current?.getCanvas();
-              if (canvas) canvas.style.cursor =
-                addMode || locationMode || homeAddMode ? "crosshair" : "pointer";
             } else {
               setHoveredDistrict((prev) => (prev ? null : prev));
-              const canvas = mapRef.current?.getCanvas();
-              if (canvas && !(addMode || locationMode || homeAddMode)) canvas.style.cursor = "";
             }
+            hoverRef.current.district = !!name;
+            applyCursor();
           },
           onClick: (info) => {
             // Don't hijack clicks while placing a spot / location / home.
@@ -371,7 +407,8 @@ export function MapShell() {
       id: "spots",
       data: visibleSpots,
       pickable: true,
-      iconAtlas: buildIconAtlas(),
+      // deck.gl's prop type lists string | Texture, but the runtime also takes a canvas.
+      iconAtlas: buildIconAtlas() as unknown as IconLayerProps["iconAtlas"],
       iconMapping: ICON_MAPPING,
       getIcon: (d) => `${d.category}-${d.status}`,
       getPosition: (d) => [d.lng, d.lat],
@@ -388,6 +425,8 @@ export function MapShell() {
         } else {
           setHovered(null);
         }
+        hoverRef.current.spot = !!info.object;
+        applyCursor();
       },
       onClick: (info) => info.object && setSelected((info.object as Spot).id),
       transitions: {
@@ -432,8 +471,8 @@ export function MapShell() {
           radiusMinPixels: 3,
           radiusMaxPixels: 7,
           onHover: (info) => {
-            const canvas = mapRef.current?.getCanvas();
-            if (canvas) canvas.style.cursor = info.object ? "pointer" : (addMode || locationMode || homeAddMode ? "crosshair" : "");
+            hoverRef.current.station = !!info.object;
+            applyCursor();
           },
         })
       : null;
@@ -450,12 +489,15 @@ export function MapShell() {
   // Re-push on data change
   useEffect(() => { pushLayers(); /* eslint-disable-next-line */ }, [visibleSpots, hoveredId, railwayStations, filters, districtGeo, hoveredDistrict, addMode, locationMode, homeAddMode]);
 
-  // Update cursor when add mode toggles
+  // Update cursor when a placing mode toggles
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { applyCursor(); }, [addMode, locationMode, homeAddMode]);
+
+  // A spot that just got filtered out must not leave its hover card frozen on screen.
   useEffect(() => {
-    const m = mapRef.current;
-    if (!m) return;
-    m.getCanvas().style.cursor = addMode || locationMode || homeAddMode ? "crosshair" : "";
-  }, [addMode, locationMode, homeAddMode]);
+    const h = useTripStore.getState().hovered;
+    if (h && !visibleSpots.some((s) => s.id === h.id)) setHovered(null);
+  }, [visibleSpots, setHovered]);
 
   // Load railway stations once, but off the critical path: the 4 MB file is
   // parsed during browser idle time so it never competes with the first map

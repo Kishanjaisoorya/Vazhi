@@ -13,6 +13,16 @@ type Filters = {
   district: string | null; // null = all
 };
 
+export type Toast = {
+  id: number;
+  msg: string;
+  action?: { label: string; onClick: () => void };
+};
+
+/** What callers pass to addSpot — the list fields are filled in by the store. */
+export type NewSpot = Omit<Spot, "packingList" | "todoList" | "gallery"> &
+  Partial<Pick<Spot, "packingList" | "todoList" | "gallery">>;
+
 export type Home = {
   id: string;
   name: string;
@@ -39,8 +49,9 @@ type State = {
   // Search (Google-Maps-style place lookup)
   searchPin: { lng: number; lat: number; label: string; district?: string } | null;
   flyTarget: { lng: number; lat: number; zoom?: number; nonce: number } | null;
+  toast: Toast | null;              // single transient notice (bottom-centre), optional action e.g. Undo
   // actions
-  addSpot: (s: Spot) => void;
+  addSpot: (s: NewSpot, at?: number) => void; // `at` re-inserts at an index (used by Undo)
   updateSpot: (id: string, patch: Partial<Spot>) => void;
   removeSpot: (id: string) => void;
   toggleStatus: (id: string) => void;
@@ -66,11 +77,13 @@ type State = {
   loadRailwayStations: () => Promise<void>;
   exportData: () => string;
   importData: (json: string, mode?: "replace" | "merge") => { ok: true; spots: number; homes: number } | { ok: false; error: string };
+  showToast: (msg: string, action?: Toast["action"]) => void;
+  dismissToast: () => void;
 };
 
 const baseDefaults = { packingList: [], todoList: [], gallery: [] };
 
-export const useTripStore = create<State>((set) => ({
+export const useTripStore = create<State>((set, get) => ({
   spots: [
     { id: "1", name: "Meenakshi Temple", lng: 78.1198, lat: 9.9195, category: "temple", transport: "car", status: "pending", ...baseDefaults },
     { id: "2", name: "Marina Beach", lng: 80.2824, lat: 13.0500, category: "shopping", transport: "walk", status: "completed", ...baseDefaults },
@@ -99,9 +112,21 @@ export const useTripStore = create<State>((set) => ({
   railwayStatus: "idle",
   searchPin: null,
   flyTarget: null,
-  addSpot: (s) => set((st) => ({ spots: [...st.spots, { ...baseDefaults, ...s }], addMode: false })),
+  toast: null,
+  addSpot: (s, at) => set((st) => {
+    const spots = [...st.spots];
+    const spot = { ...baseDefaults, ...s };
+    if (at != null && at >= 0 && at <= spots.length) spots.splice(at, 0, spot);
+    else spots.push(spot);
+    return { spots, addMode: false };
+  }),
   updateSpot: (id, patch) => set((st) => ({ spots: st.spots.map((x) => (x.id === id ? { ...x, ...patch } : x)) })),
-  removeSpot: (id) => set((st) => ({ spots: st.spots.filter((x) => x.id !== id) })),
+  removeSpot: (id) => set((st) => ({
+    spots: st.spots.filter((x) => x.id !== id),
+    selectedId: st.selectedId === id ? null : st.selectedId,
+    reviewingId: st.reviewingId === id ? null : st.reviewingId,
+    hovered: st.hovered?.id === id ? null : st.hovered,
+  })),
   toggleStatus: (id) => set((st) => ({
     spots: st.spots.map((x) =>
       x.id === id
@@ -114,7 +139,8 @@ export const useTripStore = create<State>((set) => ({
     reviewingId: id,
   })),
   setHovered: (h) => set({ hovered: h }),
-  setSelected: (id) => set({ selectedId: id }),
+  // Opening/closing the drawer drops any hover card so a stale one never stays frozen on screen.
+  setSelected: (id) => set({ selectedId: id, hovered: null }),
   setReviewing: (id) => set({ reviewingId: id }),
   setAddMode: (v) => set((st) => ({ addMode: v, locationMode: v ? false : st.locationMode, homeAddMode: v ? false : st.homeAddMode })),
   setLocationMode: (v) => set((st) => ({ locationMode: v, addMode: v ? false : st.addMode, homeAddMode: v ? false : st.homeAddMode })),
@@ -164,13 +190,13 @@ export const useTripStore = create<State>((set) => ({
   setSearchPin: (p) => set({ searchPin: p }),
   flyTo: (lng, lat, zoom) => set({ flyTarget: { lng, lat, zoom, nonce: Date.now() } }),
   loadRailwayStations: async () => {
-    const st = useTripStore.getState();
+    const st = get();
     if (st.railwayStatus === "loading" || st.railwayStatus === "ready") return;
     set({ railwayStatus: "loading" });
     try {
       const stations = await fetchSouthIndiaStations();
       // Tag each station with its TN district if we have polygons (for counts)
-      const feats = useTripStore.getState().districtFeatures;
+      const feats = get().districtFeatures;
       const tagged = feats.length
         ? stations.map((s) => ({ ...s, district: findDistrictName(s.lng, s.lat, feats) }))
         : stations;
@@ -181,7 +207,7 @@ export const useTripStore = create<State>((set) => ({
     }
   },
   exportData: () => {
-    const st = useTripStore.getState();
+    const st = get();
     const payload = {
       version: 1,
       exportedAt: new Date().toISOString(),
@@ -229,5 +255,7 @@ export const useTripStore = create<State>((set) => ({
       return { ok: false, error: err instanceof Error ? err.message : "Parse error" };
     }
   },
+  showToast: (msg, action) => set({ toast: { id: Date.now(), msg, action } }),
+  dismissToast: () => set({ toast: null }),
 }));
 

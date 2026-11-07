@@ -4,6 +4,7 @@ import { useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Download, Upload, ChevronDown, Check, AlertCircle } from "lucide-react";
 import { useTripStore } from "@/lib/store";
+import { useOutsideClick } from "@/lib/useOutsideClick";
 
 type Toast = { kind: "ok" | "err"; msg: string } | null;
 
@@ -17,6 +18,8 @@ export function DataIO() {
   const [open, setOpen] = useState(false);
   const [importMode, setImportMode] = useState<"replace" | "merge">("merge");
   const [toast, setToast] = useState<Toast>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
+  useOutsideClick(rootRef, () => setOpen(false), open);
 
   const handleExport = () => {
     const json = exportData();
@@ -64,10 +67,11 @@ export function DataIO() {
   };
 
   return (
-    <div className="relative">
+    <div ref={rootRef} className="relative">
       <motion.button
         whileTap={{ scale: 0.97 }}
         onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
         className="glass flex items-center gap-2 px-3.5 py-2.5 text-sm font-medium text-gray-700 min-w-[200px]"
       >
         <Download className="size-4 text-emerald-600" />
@@ -82,7 +86,7 @@ export function DataIO() {
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -6, scale: 0.97 }}
             transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
-            className="glass absolute mt-2 left-0 w-[260px] p-2 z-20 flex flex-col gap-1"
+            className="glass absolute mt-2 left-0 w-[min(260px,calc(100vw-6rem))] p-2 z-20 flex flex-col gap-1"
           >
             <button
               onClick={handleExport}
