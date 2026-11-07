@@ -6,6 +6,9 @@
  *   - Pin fill color  = category
  *   - Outer ring color = status (amber = pending, green = completed)
  *   - White inner disc with status-colored core for clarity
+ *
+ * The atlas is handed to deck.gl's IconLayer as a PNG data URL — its
+ * `iconAtlas` prop is typed `string | Texture` — built once and cached.
  */
 
 const CELL = 96;
@@ -26,9 +29,9 @@ const STATUS_RING: Record<string, string> = {
   completed: "#16a34a", // green
 };
 
-let cached: HTMLCanvasElement | null = null;
+let cached: string | null = null;
 
-export function buildIconAtlas(): HTMLCanvasElement {
+export function buildIconAtlas(): string {
   if (cached) return cached;
   const canvas = document.createElement("canvas");
   canvas.width = CELL * COLS;
@@ -43,8 +46,8 @@ export function buildIconAtlas(): HTMLCanvasElement {
     });
   });
 
-  cached = canvas;
-  return canvas;
+  cached = canvas.toDataURL("image/png");
+  return cached;
 }
 
 function pinPath(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: number, tipY: number) {

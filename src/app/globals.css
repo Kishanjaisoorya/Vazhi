@@ -44,6 +44,15 @@ html, body, #__next {
 }
 .maplibregl-ctrl-attrib a { color: #1f2937 !important; }
 
+/* MapLibre DOM markers (homes, "you are here", search pin) and popups live in
+   .maplibregl-canvas-container with z-index auto, while the deck.gl overlay
+   canvas is a map control inside .maplibregl-ctrl-top-left (z-index 2). Lift
+   them above it so the semi-transparent district fills don't tint them. */
+.maplibregl-marker,
+.maplibregl-popup {
+  z-index: 3;
+}
+
 /* "You are here" marker */
 .current-location-marker {
   position: relative;
