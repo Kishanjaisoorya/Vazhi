@@ -1,9 +1,10 @@
 "use client";
 
 import { motion, AnimatePresence } from "framer-motion";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { ChevronDown, MapPin, Search, TrainFront, X } from "lucide-react";
 import { useTripStore } from "@/lib/store";
+import { useOutsideClick } from "@/lib/useOutsideClick";
 
 export function DistrictFilter() {
   const districts = useTripStore((s) => s.districts);
@@ -16,6 +17,8 @@ export function DistrictFilter() {
 
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
+  const rootRef = useRef<HTMLDivElement>(null);
+  useOutsideClick(rootRef, () => setOpen(false), open);
 
   // Counts of pending+completed spots per district for nicer UX
   const counts = useMemo(() => {
@@ -48,10 +51,11 @@ export function DistrictFilter() {
   }, [districts, query]);
 
   return (
-    <div className="relative">
+    <div ref={rootRef} className="relative">
       <motion.button
         whileTap={{ scale: 0.97 }}
         onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
         className={`glass flex items-center gap-2 px-3.5 py-2.5 text-sm font-medium min-w-[200px] ${
           selected ? "text-gray-900" : "text-gray-600"
         }`}>
@@ -87,7 +91,7 @@ export function DistrictFilter() {
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -6, scale: 0.97 }}
             transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
-            className="glass absolute mt-2 left-0 w-[260px] max-h-[60vh] overflow-hidden flex flex-col p-2 z-20">
+            className="glass absolute mt-2 left-0 w-[min(260px,calc(100vw-6rem))] max-h-[60vh] overflow-hidden flex flex-col p-2 z-20">
             <div className="flex items-center gap-2 bg-gray-100 rounded-lg px-2.5 py-1.5">
               <Search className="size-3.5 text-gray-500" />
               <input

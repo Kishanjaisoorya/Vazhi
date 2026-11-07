@@ -2,8 +2,9 @@
 
 import { motion, AnimatePresence } from "framer-motion";
 import { Home, MapPin, Plus, Star, Trash2, ChevronDown, Pencil, Check } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
-import { useTripStore } from "@/lib/store";
+import { useRef, useState } from "react";
+import { useTripStore, type Home as HomeEntry } from "@/lib/store";
+import { useOutsideClick } from "@/lib/useOutsideClick";
 
 export function HomesControl() {
   const homes = useTripStore((s) => s.homes);
@@ -13,20 +14,14 @@ export function HomesControl() {
   const updateHome = useTripStore((s) => s.updateHome);
   const homeAddMode = useTripStore((s) => s.homeAddMode);
   const setHomeAddMode = useTripStore((s) => s.setHomeAddMode);
+  const showToast = useTripStore((s) => s.showToast);
 
   const [open, setOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState("");
   const popoverRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    if (!open) return;
-    const handler = (e: MouseEvent) => {
-      if (popoverRef.current && !popoverRef.current.contains(e.target as Node)) setOpen(false);
-    };
-    document.addEventListener("mousedown", handler);
-    return () => document.removeEventListener("mousedown", handler);
-  }, [open]);
+  useOutsideClick(popoverRef, () => setOpen(false), open);
 
   const activeHome = homes.find((h) => h.id === activeHomeId);
 
@@ -38,12 +33,26 @@ export function HomesControl() {
     if (editingId && editName.trim()) updateHome(editingId, { name: editName.trim() });
     setEditingId(null);
   };
+  // Deleting is undoable from the toast instead of needing a confirm dialog.
+  const deleteHome = (h: HomeEntry) => {
+    const wasActive = h.id === activeHomeId;
+    removeHome(h.id);
+    showToast(`Deleted home “${h.name}”`, {
+      label: "Undo",
+      onClick: () => {
+        const st = useTripStore.getState();
+        st.addHome({ id: h.id, name: h.name, lng: h.lng, lat: h.lat });
+        if (wasActive) st.setActiveHome(h.id);
+      },
+    });
+  };
 
   return (
     <div ref={popoverRef} className="relative">
       <motion.button
         whileTap={{ scale: 0.96 }}
         onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
         className={`glass flex items-center gap-2 px-3.5 py-2.5 text-sm font-medium min-w-[220px] ${
           homeAddMode ? "ring-2 ring-amber-500 text-amber-700" : "text-gray-800"
         }`}
@@ -68,7 +77,7 @@ export function HomesControl() {
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -6, scale: 0.97 }}
             transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
-            className="glass absolute mt-2 left-0 w-[300px] max-h-[70vh] overflow-hidden flex flex-col p-3 z-30">
+            className="glass absolute mt-2 left-0 w-[min(300px,calc(100vw-6rem))] max-h-[70vh] overflow-hidden flex flex-col p-3 z-30">
             <div className="text-[10px] uppercase tracking-[0.14em] text-gray-500 font-semibold mb-2 flex items-center gap-1.5">
               <Home className="size-3.5" /> My homes
             </div>
@@ -119,7 +128,7 @@ export function HomesControl() {
                             onBlur={commitEdit}
                             onKeyDown={(e) => {
                               if (e.key === "Enter") commitEdit();
-                              if (e.key === "Escape") setEditingId(null);
+                              if (e.key === "Escape") { e.preventDefault(); setEditingId(null); } // keep the popover open
                             }}
                             className="w-full bg-white border border-gray-300 rounded px-2 py-1 text-sm outline-none focus:ring-2 focus:ring-amber-300"
                           />
@@ -138,7 +147,7 @@ export function HomesControl() {
                         )}
                       </div>
 
-                      <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
+                      <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100 transition-opacity">
                         {isEditing ? (
                           <button
                             onClick={commitEdit}
@@ -155,7 +164,7 @@ export function HomesControl() {
                           </button>
                         )}
                         <button
-                          onClick={() => removeHome(h.id)}
+                          onClick={() => deleteHome(h)}
                           className="p-1 rounded hover:bg-white text-red-500"
                           title="Delete">
                           <Trash2 className="size-3.5" />

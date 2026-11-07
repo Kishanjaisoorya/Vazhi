@@ -72,7 +72,7 @@ export function TodoList({
                 <button
                   onClick={() => remove(it.id)}
                   aria-label="Delete item"
-                  className="opacity-0 group-hover:opacity-100 text-gray-400 hover:text-red-500 transition-opacity">
+                  className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100 text-gray-400 hover:text-red-500 transition-opacity">
                   <X className="size-3.5" />
                 </button>
               </li>

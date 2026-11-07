@@ -51,7 +51,7 @@ export function TripPersistence() {
           animate={{ opacity: 1, y: 0, x: "-50%" }}
           exit={{ opacity: 0, y: 16, x: "-50%" }}
           transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
-          className={`fixed bottom-6 left-1/2 z-[60] flex w-[min(92vw,480px)] items-start gap-3 rounded-2xl border px-4 py-3 text-sm shadow-xl backdrop-blur ${tone[notice.kind]}`}
+          className={`fixed bottom-24 left-1/2 z-[60] flex w-[min(92vw,480px)] items-start gap-3 rounded-2xl border px-4 py-3 text-sm shadow-xl backdrop-blur ${tone[notice.kind]}`}
         >
           {notice.kind === "info" ? (
             <Info className="mt-0.5 size-4 shrink-0" />

@@ -4,6 +4,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import { Navigation, Search, MapPin, X, Crosshair, Hash } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useTripStore } from "@/lib/store";
+import { useOutsideClick } from "@/lib/useOutsideClick";
 
 type NominatimHit = {
   display_name: string;
@@ -29,17 +30,8 @@ export function LocationControl() {
   const [gpsError, setGpsError] = useState<string | null>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
 
-  // Close popover on outside click
-  useEffect(() => {
-    if (!open) return;
-    const handler = (e: MouseEvent) => {
-      if (popoverRef.current && !popoverRef.current.contains(e.target as Node)) {
-        setOpen(false);
-      }
-    };
-    document.addEventListener("mousedown", handler);
-    return () => document.removeEventListener("mousedown", handler);
-  }, [open]);
+  // Close on outside click / Escape
+  useOutsideClick(popoverRef, () => setOpen(false), open);
 
   // Debounced Nominatim search (biased to Tamil Nadu)
   useEffect(() => {
@@ -165,6 +157,7 @@ export function LocationControl() {
         <motion.button
           whileTap={{ scale: 0.96 }}
           onClick={() => setOpen((o) => !o)}
+          aria-expanded={open}
           className={`glass flex items-center gap-2 px-3.5 py-2.5 text-sm font-medium min-w-[220px] ${
             locationMode ? "ring-2 ring-blue-500 text-blue-700" : "text-gray-800"
           }`}
@@ -186,7 +179,7 @@ export function LocationControl() {
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: -6, scale: 0.97 }}
               transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
-              className="glass absolute mt-2 left-0 w-[320px] max-h-[70vh] overflow-hidden flex flex-col p-3 z-30">
+              className="glass absolute mt-2 left-0 w-[min(320px,calc(100vw-6rem))] max-h-[70vh] overflow-hidden flex flex-col p-3 z-30">
               {/* Tabs */}
               <div className="flex items-center gap-1 mb-3 bg-gray-100 rounded-lg p-1 text-xs font-medium">
                 <button

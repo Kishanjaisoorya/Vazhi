@@ -20,6 +20,12 @@ type Filters = {
   district: string | null; // null = all
 };
 
+export type Toast = {
+  id: number;
+  msg: string;
+  action?: { label: string; onClick: () => void };
+};
+
 /** What a caller must supply to add a spot; status and the list fields get defaults. */
 export type NewSpot = Omit<Spot, "status" | "packingList" | "todoList" | "gallery"> &
   Partial<Pick<Spot, "status" | "packingList" | "todoList" | "gallery">>;
@@ -49,8 +55,9 @@ type State = {
   // Search (Google-Maps-style place lookup)
   searchPin: { lng: number; lat: number; label: string; district?: string } | null;
   flyTarget: { lng: number; lat: number; zoom?: number; nonce: number } | null;
+  toast: Toast | null;              // single transient notice (bottom-centre), optional action e.g. Undo
   // actions
-  addSpot: (s: NewSpot) => void;
+  addSpot: (s: NewSpot, at?: number) => void; // `at` re-inserts at an index (used by Undo)
   updateSpot: (id: string, patch: Partial<Spot>) => void;
   removeSpot: (id: string) => void;
   toggleStatus: (id: string) => void;
@@ -76,6 +83,8 @@ type State = {
   loadRailwayStations: () => Promise<void>;
   exportData: () => string;
   importData: (json: string, mode?: "replace" | "merge") => ImportResult;
+  showToast: (msg: string, action?: Toast["action"]) => void;
+  dismissToast: () => void;
 };
 
 // ── Persistence ──────────────────────────────────────────────────────────────
@@ -281,12 +290,21 @@ export const useTripStore = create<State>()(
       railwayStatus: "idle",
       searchPin: null,
       flyTarget: null,
-      addSpot: (s) => set((st) => {
+      toast: null,
+      addSpot: (s, at) => set((st) => {
         const spot: Spot = { status: "pending", ...freshLists(), ...s };
-        return { spots: [...st.spots, spot], addMode: false };
+        const spots = [...st.spots];
+        if (at != null && at >= 0 && at <= spots.length) spots.splice(at, 0, spot);
+        else spots.push(spot);
+        return { spots, addMode: false };
       }),
       updateSpot: (id, patch) => set((st) => ({ spots: st.spots.map((x) => (x.id === id ? { ...x, ...patch } : x)) })),
-      removeSpot: (id) => set((st) => ({ spots: st.spots.filter((x) => x.id !== id) })),
+      removeSpot: (id) => set((st) => ({
+        spots: st.spots.filter((x) => x.id !== id),
+        selectedId: st.selectedId === id ? null : st.selectedId,
+        reviewingId: st.reviewingId === id ? null : st.reviewingId,
+        hovered: st.hovered?.id === id ? null : st.hovered,
+      })),
       toggleStatus: (id) => set((st) => ({
         spots: st.spots.map((x) =>
           x.id === id
@@ -299,7 +317,8 @@ export const useTripStore = create<State>()(
         reviewingId: id,
       })),
       setHovered: (h) => set({ hovered: h }),
-      setSelected: (id) => set({ selectedId: id }),
+      // Opening/closing the drawer drops any hover card so a stale one never stays frozen on screen.
+      setSelected: (id) => set({ selectedId: id, hovered: null }),
       setReviewing: (id) => set({ reviewingId: id }),
       setAddMode: (v) => set((st) => ({ addMode: v, locationMode: v ? false : st.locationMode, homeAddMode: v ? false : st.homeAddMode })),
       setLocationMode: (v) => set((st) => ({ locationMode: v, addMode: v ? false : st.addMode, homeAddMode: v ? false : st.homeAddMode })),
@@ -429,6 +448,8 @@ export const useTripStore = create<State>()(
         });
         return { ok: true, spots: newSpots.length, homes: newHomes.length, skippedSpots, skippedHomes };
       },
+      showToast: (msg, action) => set({ toast: { id: Date.now(), msg, action } }),
+      dismissToast: () => set({ toast: null }),
     }),
     {
       name: PERSIST_KEY,
