@@ -1,5 +1,9 @@
 import { z } from "zod";
 
+/** What a place is called until the user names it, and when its name is cleared. */
+export const NEW_SPOT_NAME = "New place";
+export const UNTITLED_SPOT_NAME = "Untitled place";
+
 export const Category = z.enum(["temple", "food", "hills", "shopping"]);
 export type Category = z.infer<typeof Category>;
 
@@ -20,11 +24,16 @@ export const TodoItem = z.object({
 export type TodoItem = z.infer<typeof TodoItem>;
 
 /**
- * The area the map lets you drop things in (MapShell's `maxBounds`). Spots and
- * homes are validated against this rather than the tighter TN_BOUNDS below, so
- * that anything you can place on the map can also be saved and re-imported.
+ * The area the camera is confined to — MapShell passes this as the map's
+ * `maxBounds` — and therefore the area a spot or home can be dropped in.
+ * Records are validated against the same box rather than the tighter TN_BOUNDS
+ * below, so anything you can place on the map can also be saved and re-imported.
+ *
+ * It is deliberately much wider than the state: MapLibre zooms in whenever the
+ * viewport is wider than maxBounds, which on a 16:9 desktop would override
+ * fitBounds() and push the north of the state under the HUD.
  */
-export const MAP_MAX_BOUNDS: [number, number, number, number] = [74, 6, 83, 16];
+export const MAP_MAX_BOUNDS: [number, number, number, number] = [68, 2, 90, 20];
 const Longitude = z.number().min(MAP_MAX_BOUNDS[0]).max(MAP_MAX_BOUNDS[2]);
 const Latitude = z.number().min(MAP_MAX_BOUNDS[1]).max(MAP_MAX_BOUNDS[3]);
 
@@ -37,7 +46,7 @@ export const Spot = z.object({
   category: Category,
   transport: Transport,
   status: SpotStatus.default("pending"),
-  scheduledFor: z.string().datetime().nullable().optional(), // ISO
+  scheduledFor: z.iso.datetime().nullable().optional(), // ISO, UTC
   district: z.string().optional(),
   companion: Companion.optional(),   // who you went / will go with
   notes: z.string().optional(),
@@ -52,7 +61,7 @@ export const Spot = z.object({
   rating: z.number().min(0).max(5).optional(),
   review: z.string().optional(),
   gallery: z.array(z.string()).default([]),            // additional trip photos
-  completedAt: z.string().datetime().nullable().optional(),
+  completedAt: z.iso.datetime().nullable().optional(),
 });
 export type Spot = z.infer<typeof Spot>;
 
@@ -67,8 +76,8 @@ export type Home = z.infer<typeof Home>;
 
 /** "You are here". It may come from GPS, so it is not bounded to the map area. */
 export const CurrentLocation = z.object({
-  lng: z.number().finite(),
-  lat: z.number().finite(),
+  lng: z.number(),
+  lat: z.number(),
   label: z.string().optional(),
 });
 export type CurrentLocation = z.infer<typeof CurrentLocation>;
@@ -92,9 +101,9 @@ const photoList = z.array(z.unknown()).catch([]).transform((items) =>
 const optionalText = z.string().optional().catch(undefined);
 
 export const SpotLenient = Spot.extend({
-  name: z.string().catch("").transform((s) => s.trim() || "Untitled spot"),
+  name: z.string().catch("").transform((s) => s.trim() || UNTITLED_SPOT_NAME),
   status: SpotStatus.catch("pending"),
-  scheduledFor: z.string().datetime().nullable().catch(null),
+  scheduledFor: z.iso.datetime().nullable().catch(null),
   district: optionalText,
   companion: Companion.optional().catch(undefined),
   notes: optionalText,
@@ -105,7 +114,7 @@ export const SpotLenient = Spot.extend({
   rating: z.number().min(0).max(5).optional().catch(undefined),
   review: optionalText,
   gallery: photoList,
-  completedAt: z.string().datetime().nullable().catch(null),
+  completedAt: z.iso.datetime().nullable().catch(null),
 });
 
 export const HomeLenient = Home.extend({
@@ -129,7 +138,6 @@ export type TripExport = z.infer<typeof TripExport>;
 
 export const TN_BOUNDS: [number, number, number, number] = [76.2, 8.05, 80.35, 13.6];
 export const TN_CENTER: [number, number] = [78.2, 11.0];
-
 
 /** Defaults for a freshly created spot — shared by the map-click drop and the search "Add" path. */
 export const DEFAULT_SPOT_CATEGORY: Category = "temple";

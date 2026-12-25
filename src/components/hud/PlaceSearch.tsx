@@ -1,43 +1,28 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
-import { motion, AnimatePresence } from "framer-motion";
-import { Search, X, MapPin, Plus, Loader2 } from "lucide-react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { LoaderCircle, MapPin, Plus, Search, X } from "lucide-react";
 import { useTripStore } from "@/lib/store";
 import { DEFAULT_SPOT_CATEGORY, DEFAULT_SPOT_TRANSPORT, TN_BOUNDS } from "@/lib/types";
 import { searchPlaces, type GeoResult } from "@/lib/geocode";
-import { findFeatureByName, findDistrictName, pointInFeature, type DistrictFeature } from "@/lib/geo";
+import { bboxOfFeature, findFeatureByName, findDistrictName, pointInFeature } from "@/lib/geo";
 import { useOutsideClick } from "@/lib/useOutsideClick";
 import { openNewSpot } from "@/lib/revealSpot";
+import { newId } from "@/lib/id";
+import { cx } from "@/lib/cx";
 
-function bboxOf(f: DistrictFeature): [number, number, number, number] {
-  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-  const visit = (ring: [number, number][]) => {
-    for (const [x, y] of ring) {
-      if (x < minX) minX = x; if (x > maxX) maxX = x;
-      if (y < minY) minY = y; if (y > maxY) maxY = y;
-    }
-  };
-  if (f.geometry.type === "Polygon") (f.geometry.coordinates as [number, number][][]).forEach(visit);
-  else (f.geometry.coordinates as [number, number][][][]).forEach((p) => p.forEach(visit));
-  return [minX, minY, maxX, maxY];
-}
+const MAX_RESULTS = 8;
 
-/** "temple", "suburb", "town"… Nominatim often returns several identically named rows. */
-function kindOf(r: GeoResult): string | null {
-  const type = (r.type ?? "").toLowerCase();
-  const category = (r.category ?? "").toLowerCase();
-  let raw = type;
-  if (type === "administrative" || category === "boundary") raw = "area";
-  else if (!type || type === "yes" || type === "unclassified") raw = category;
-  return raw ? raw.replace(/_/g, " ") : null;
-}
-
-const LIST_ID = "place-search-results";
-
-export function PlaceSearch() {
+/**
+ * Look a place up by name and show it on the map, or add it to the trip.
+ *
+ * `floating` is the phone layout: the field is a card over the map, and the
+ * results hang off the whole top bar rather than off the field alone.
+ */
+export function PlaceSearch({ floating = false }: { floating?: boolean }) {
   const districtFeatures = useTripStore((s) => s.districtFeatures);
   const selectedDistrict = useTripStore((s) => s.filters.district);
+  const searchPin = useTripStore((s) => s.searchPin);
   const flyTo = useTripStore((s) => s.flyTo);
   const setSearchPin = useTripStore((s) => s.setSearchPin);
   const addSpot = useTripStore((s) => s.addSpot);
@@ -49,19 +34,23 @@ export function PlaceSearch() {
   const [error, setError] = useState<string | null>(null);
   const [active, setActive] = useState(0); // keyboard-highlighted row
   const abortRef = useRef<AbortController | null>(null);
+  // The text put in the box by picking a result; it is a label, not a new query.
+  const pickedRef = useRef<string | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const listId = useId();
 
   const showList = open && query.trim().length >= 2;
   useOutsideClick(rootRef, () => setOpen(false), showList);
 
-  // Search box: the whole TN, or — when a district is filtered — just that district.
+  // Search box: the whole state, or — when a district is filtered — just that district.
   const selectedFeature = useMemo(
     () => (selectedDistrict ? findFeatureByName(selectedDistrict, districtFeatures) : undefined),
     [selectedDistrict, districtFeatures],
   );
   const bbox = useMemo<[number, number, number, number]>(
-    () => (selectedFeature ? bboxOf(selectedFeature) : (TN_BOUNDS as [number, number, number, number])),
+    () => (selectedFeature ? bboxOfFeature(selectedFeature) : TN_BOUNDS),
     [selectedFeature],
   );
 
@@ -70,10 +59,12 @@ export function PlaceSearch() {
   // spinner while the newer request is still in flight.
   useEffect(() => {
     const q = query.trim();
-    if (q.length < 2) {
+    if (q.length < 2 || query === pickedRef.current) {
       abortRef.current?.abort();
       abortRef.current = null;
-      setResults([]); setLoading(false); setError(null);
+      if (q.length < 2) setResults([]);
+      setLoading(false);
+      setError(null);
       return;
     }
     setLoading(true);
@@ -83,42 +74,71 @@ export function PlaceSearch() {
       const ctrl = new AbortController();
       abortRef.current = ctrl;
       try {
-        let found = await searchPlaces(q, bbox, ctrl.signal);
+        const found = await searchPlaces(q, bbox, ctrl.signal);
         if (ctrl.signal.aborted) return;
-        // When a district is active, keep only results inside its polygon.
-        if (selectedFeature) found = found.filter((r) => pointInFeature(r.lng, r.lat, selectedFeature));
-        setResults(found);
+        // Keep what is really inside: the selected district's polygon, else any
+        // Tamil Nadu district (the search box itself also covers Bengaluru and
+        // parts of Kerala). Until the polygons have loaded, go by the state name.
+        const inScope = (r: GeoResult) =>
+          selectedFeature
+            ? pointInFeature(r.lng, r.lat, selectedFeature)
+            : districtFeatures.length
+              ? !!findDistrictName(r.lng, r.lat, districtFeatures)
+              : (r.state ?? "").toLowerCase() === "tamil nadu";
+        setResults(found.filter(inScope).slice(0, MAX_RESULTS));
         setActive(0);
       } catch (e) {
         if (ctrl.signal.aborted || (e as Error).name === "AbortError") return;
-        setError("Couldn't reach the search service.");
+        setError("Couldn't reach the search service. Check your connection and try again.");
       } finally {
         if (abortRef.current === ctrl) setLoading(false);
       }
-    }, 450);
+    }, 300);
     return () => clearTimeout(t);
-  }, [query, bbox, selectedFeature]);
+  }, [query, bbox, selectedFeature, districtFeatures]);
 
   // Keep the highlighted row in view while arrowing through a long list.
   useEffect(() => {
     listRef.current?.querySelector<HTMLElement>('[data-active="true"]')?.scrollIntoView({ block: "nearest" });
   }, [active]);
 
+  // The result on the map can also be added or dismissed there: the name left in the box goes with it.
+  useEffect(() => {
+    if (searchPin || pickedRef.current === null) return;
+    pickedRef.current = null;
+    setQuery("");
+    setResults([]);
+  }, [searchPin]);
+
+  // "/" jumps to the search, as on most maps. Two copies of this field exist
+  // (side panel and phone top bar); only the one on screen answers.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "/" || e.ctrlKey || e.metaKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (target && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))) return;
+      const el = inputRef.current;
+      if (!el || el.offsetParent === null) return;
+      e.preventDefault();
+      el.focus();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  const districtOf = (r: GeoResult) =>
+    districtFeatures.length ? findDistrictName(r.lng, r.lat, districtFeatures) : undefined;
+
   const choose = (r: GeoResult) => {
-    const district = districtFeatures.length
-      ? findDistrictName(r.lng, r.lat, districtFeatures)
-      : undefined;
-    setSearchPin({ lng: r.lng, lat: r.lat, label: r.name, district });
+    setSearchPin({ lng: r.lng, lat: r.lat, label: r.name, district: districtOf(r) });
     flyTo(r.lng, r.lat, 14);
     setOpen(false);
+    pickedRef.current = r.name;
     setQuery(r.name);
   };
 
   const addCurrent = (r: GeoResult) => {
-    const district = districtFeatures.length
-      ? findDistrictName(r.lng, r.lat, districtFeatures)
-      : undefined;
-    const id = crypto.randomUUID();
+    const id = newId();
     addSpot({
       id,
       name: r.name,
@@ -127,16 +147,18 @@ export function PlaceSearch() {
       category: DEFAULT_SPOT_CATEGORY,
       transport: DEFAULT_SPOT_TRANSPORT,
       status: "pending",
-      district,
+      district: districtOf(r),
     });
+    pickedRef.current = null;
     setSearchPin(null);
     setOpen(false);
     setQuery("");
     setResults([]);
-    openNewSpot(id); // open the drawer so the user can fine-tune category/notes
+    openNewSpot(id); // straight into its editor, to set the category and the rest
   };
 
   const clear = () => {
+    pickedRef.current = null;
     setQuery("");
     setResults([]);
     setError(null);
@@ -144,7 +166,7 @@ export function PlaceSearch() {
     setOpen(false);
   };
 
-  // ↑/↓ move the highlight, Enter picks it (Ctrl/⌘+Enter adds it), Escape closes then clears.
+  // ↑/↓ move the highlight, Enter shows it (Ctrl/⌘+Enter adds it), Escape closes then clears.
   const onKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === "Escape") {
       if (showList) { e.preventDefault(); setOpen(false); }
@@ -168,104 +190,108 @@ export function PlaceSearch() {
     }
   };
 
-  const activeOptionId = showList && results[active] ? `${LIST_ID}-${results[active].id}` : undefined;
+  const activeOptionId = showList && results[active] ? `${listId}-${results[active].id}` : undefined;
+  const scope = selectedDistrict ?? "Tamil Nadu";
 
   return (
-    // Static below md so the results list spans the whole top bar, not just the search field.
-    <div ref={rootRef} className="w-full md:relative">
-      <div className="glass flex items-center gap-2 px-3.5 py-2.5">
-        <Search className="size-4 text-gray-500 shrink-0" />
+    <div ref={rootRef} className={floating ? "w-full" : "relative w-full"}>
+      <div
+        className={
+          floating
+            ? "panel flex h-11 items-center gap-2 rounded-xl pl-3 pr-1.5 focus-within:border-brand"
+            : "field gap-2 pl-2.5 pr-1.5"
+        }>
+        <Search className="size-4 shrink-0 text-ink-3" />
         <input
+          ref={inputRef}
           value={query}
-          onChange={(e) => { setQuery(e.target.value); setOpen(true); }}
+          onChange={(e) => { pickedRef.current = null; setQuery(e.target.value); setOpen(true); }}
           onFocus={() => setOpen(true)}
           onKeyDown={onKeyDown}
           role="combobox"
           aria-label="Search places"
           aria-expanded={showList}
-          aria-controls={LIST_ID}
+          aria-controls={listId}
           aria-activedescendant={activeOptionId}
           aria-autocomplete="list"
           autoComplete="off"
-          placeholder={
-            selectedDistrict ? `Search places in ${selectedDistrict}…` : "Search places in Tamil Nadu…"
-          }
-          className="flex-1 min-w-0 bg-transparent text-sm text-gray-900 placeholder-gray-400 outline-none"
+          placeholder={`Search places in ${scope}`}
+          className="min-w-0 flex-1 bg-transparent text-[13px] text-ink outline-none placeholder:text-ink-3"
         />
-        {loading && <Loader2 className="size-4 text-gray-400 animate-spin shrink-0" aria-label="Searching" />}
-        {!!query && !loading && (
-          <button onClick={clear} className="rounded-full p-0.5 text-gray-500 hover:bg-gray-200 shrink-0" aria-label="Clear search">
+        {loading ? (
+          <LoaderCircle className="mr-1 size-4 shrink-0 animate-spin text-ink-3" aria-label="Searching" />
+        ) : query ? (
+          <button
+            type="button"
+            onClick={clear}
+            aria-label="Clear search"
+            className="grid size-7 shrink-0 place-items-center rounded-md text-ink-3 hover:bg-sand hover:text-ink">
             <X className="size-4" />
           </button>
+        ) : (
+          !floating && <kbd className="kbd mr-1" title="Press / to search">/</kbd>
         )}
       </div>
 
-      {selectedDistrict && (
-        <div className="mt-1 ml-1 inline-flex items-center gap-1 text-[11px] text-amber-700">
-          <MapPin className="size-3" /> Limited to {selectedDistrict}
+      {showList && (
+        <div
+          ref={listRef}
+          id={listId}
+          role="listbox"
+          aria-label="Search results"
+          className="panel pop-down absolute inset-x-0 top-full z-30 mt-1.5 max-h-[55dvh] overflow-y-auto p-1">
+          {error && <p className="px-2.5 py-2.5 text-xs text-danger">{error}</p>}
+          {!error && !loading && results.length === 0 && (
+            <p className="px-2.5 py-2.5 text-xs text-ink-3">Nothing by that name in {scope}.</p>
+          )}
+          {!error && loading && results.length === 0 && <p className="px-2.5 py-2.5 text-xs text-ink-3">Searching…</p>}
+          {results.map((r, i) => {
+            const isActive = i === active;
+            return (
+              <div
+                key={r.id}
+                id={`${listId}-${r.id}`}
+                role="option"
+                aria-selected={isActive}
+                data-active={isActive || undefined}
+                onMouseEnter={() => setActive(i)}
+                className={cx("flex items-center gap-1.5 rounded-lg py-1 pl-2 pr-1", isActive && "bg-sand")}>
+                <button
+                  type="button"
+                  onClick={() => choose(r)}
+                  tabIndex={-1}
+                  className="flex min-w-0 flex-1 items-center gap-2.5 py-1 text-left">
+                  <MapPin className="size-4 shrink-0 text-ink-3" />
+                  <span className="min-w-0">
+                    <span className="block truncate text-[13px] font-medium leading-tight text-ink">{r.name}</span>
+                    <span className="mt-0.5 block truncate text-xs text-ink-3">
+                      {[r.kind, r.context].filter(Boolean).join(" · ")}
+                    </span>
+                  </span>
+                </button>
+                {/* Always visible (not hover-revealed), so it works on touch screens too. */}
+                <button
+                  type="button"
+                  onClick={() => addCurrent(r)}
+                  tabIndex={-1}
+                  title="Add to my trip"
+                  className="btn btn-outline btn-sm shrink-0">
+                  <Plus className="size-3.5" /> Add
+                </button>
+              </div>
+            );
+          })}
+          {results.length > 0 && !floating && (
+            <p className="mt-1 border-t border-line px-2.5 pb-1 pt-2 text-[11px] text-ink-3">
+              Enter shows it on the map · Ctrl + Enter adds it
+            </p>
+          )}
         </div>
       )}
 
-      <AnimatePresence>
-        {showList && (
-          <motion.div
-            ref={listRef}
-            id={LIST_ID}
-            role="listbox"
-            aria-label="Search results"
-            initial={{ opacity: 0, y: -6, scale: 0.98 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: -6, scale: 0.98 }}
-            transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
-            className="glass absolute left-0 right-0 top-full z-30 mt-2 max-h-[55vh] overflow-y-auto p-1.5">
-            {error && <div className="px-3 py-3 text-xs text-red-500">{error}</div>}
-            {!error && !loading && results.length === 0 && (
-              <div className="px-3 py-3 text-xs text-gray-400 italic">
-                No matching place found{selectedDistrict ? ` in ${selectedDistrict}` : " in Tamil Nadu"}.
-              </div>
-            )}
-            {results.map((r, i) => {
-              const kind = kindOf(r);
-              const isActive = i === active;
-              return (
-                <div
-                  key={r.id}
-                  id={`${LIST_ID}-${r.id}`}
-                  role="option"
-                  aria-selected={isActive}
-                  data-active={isActive || undefined}
-                  onMouseEnter={() => setActive(i)}
-                  className={`group flex items-center gap-2 rounded-lg px-2.5 py-2 ${isActive ? "bg-gray-100" : ""}`}>
-                  <button onClick={() => choose(r)} tabIndex={-1} className="flex flex-1 items-center gap-2.5 text-left min-w-0">
-                    <span className="grid size-7 shrink-0 place-items-center rounded-full bg-amber-100 text-amber-600">
-                      <MapPin className="size-3.5" />
-                    </span>
-                    <span className="min-w-0">
-                      <span className="flex min-w-0 items-center gap-1.5">
-                        <span className="truncate text-sm font-medium text-gray-900">{r.name}</span>
-                        {kind && (
-                          <span className="shrink-0 rounded-full bg-gray-200/70 px-1.5 py-px text-[10px] uppercase tracking-wide text-gray-600">
-                            {kind}
-                          </span>
-                        )}
-                      </span>
-                      {r.context && <span className="block truncate text-[11px] text-gray-500">{r.context}</span>}
-                    </span>
-                  </button>
-                  {/* Always visible (not hover-revealed) so it works on touch screens too. */}
-                  <button
-                    onClick={() => addCurrent(r)}
-                    tabIndex={-1}
-                    title="Add to my trip"
-                    className="flex shrink-0 items-center gap-1 rounded-full bg-amber-100 px-2 py-1 text-[11px] font-semibold text-amber-800 transition-colors hover:bg-amber-500 hover:text-white">
-                    <Plus className="size-3" /> Add
-                  </button>
-                </div>
-              );
-            })}
-          </motion.div>
-        )}
-      </AnimatePresence>
+      {selectedDistrict && !floating && (
+        <p className="mt-1.5 text-xs text-ink-3">Searching within {selectedDistrict} only.</p>
+      )}
     </div>
   );
 }

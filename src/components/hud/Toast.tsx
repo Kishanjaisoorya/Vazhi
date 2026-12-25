@@ -4,37 +4,49 @@ import { AnimatePresence, motion } from "framer-motion";
 import { X } from "lucide-react";
 import { useEffect } from "react";
 import { useTripStore } from "@/lib/store";
+import { cx } from "@/lib/cx";
 
-/** Single transient notice at the bottom-centre; optional action (e.g. Undo). */
+/** One transient notice at the bottom of the map, with an optional action such as Undo. */
 export function Toast() {
   const toast = useTripStore((s) => s.toast);
   const dismiss = useTripStore((s) => s.dismissToast);
 
   useEffect(() => {
     if (!toast) return;
-    const t = window.setTimeout(dismiss, toast.action ? 7000 : 4000);
+    const t = window.setTimeout(dismiss, toast.duration ?? (toast.action ? 7000 : 4000));
     return () => window.clearTimeout(t);
   }, [toast, dismiss]);
 
+  const error = toast?.tone === "error";
+
   return (
-    <div className="pointer-events-none absolute inset-x-0 bottom-6 z-50 flex justify-center px-4 md:bottom-8">
+    // Above the add button on phones; level with the attribution on wider screens.
+    <div className="pointer-events-none absolute inset-x-0 bottom-28 z-50 flex justify-center px-3 lg:bottom-7">
       <AnimatePresence>
         {toast && (
           <motion.div
             key={toast.id}
-            role="status"
-            initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 12 }}
-            transition={{ duration: 0.2 }}
-            className="pointer-events-auto flex max-w-[min(92vw,520px)] items-center gap-3 rounded-full bg-gray-900 px-4 py-2.5 text-sm text-white shadow-xl">
-            <span className="min-w-0">{toast.msg}</span>
+            role={error ? "alert" : "status"}
+            initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 10 }}
+            transition={{ duration: 0.16 }}
+            className={cx(
+              "pointer-events-auto flex max-w-[min(94vw,540px)] items-center gap-1 rounded-[10px] py-1.5 pl-3.5 pr-1.5 text-[13px] text-white shadow-[0_8px_24px_-8px_rgb(31_28_24/0.5)]",
+              error ? "bg-danger" : "bg-ink",
+            )}>
+            <span className="min-w-0 py-1 pr-1.5 leading-snug">{toast.msg}</span>
             {toast.action && (
               <button
+                type="button"
                 onClick={() => { toast.action?.onClick(); dismiss(); }}
-                className="shrink-0 font-semibold text-amber-300 hover:text-amber-200">
+                className="shrink-0 rounded-md px-2 py-1 font-semibold text-white underline decoration-white/40 underline-offset-[3px] hover:bg-white/10 hover:decoration-white">
                 {toast.action.label}
               </button>
             )}
-            <button onClick={dismiss} aria-label="Dismiss" className="shrink-0 rounded-full p-0.5 text-gray-400 hover:text-white">
+            <button
+              type="button"
+              onClick={dismiss}
+              aria-label="Dismiss"
+              className="grid size-7 shrink-0 place-items-center rounded-md text-white/60 hover:bg-white/10 hover:text-white">
               <X className="size-3.5" />
             </button>
           </motion.div>

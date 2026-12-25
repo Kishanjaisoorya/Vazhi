@@ -1,195 +1,579 @@
 @import "tailwindcss";
 @import "maplibre-gl/dist/maplibre-gl.css";
 
+/*
+ * Vazhi's look: warm paper panels, near-black ink and one accent (kumkum red).
+ * Colour otherwise belongs to the map: each category's pin, and nothing else.
+ */
 @theme {
-  --color-bg: #f4f1ea;
-  --color-ink: #111827;
-  --color-ink-soft: #374151;
-  --color-surface: rgba(255, 255, 255, 0.78);
-  --color-surface-strong: rgba(255, 255, 255, 0.95);
-  --color-accent: #d97706;
-  --color-success: #16a34a;
-  --color-pending: #eab308;
-  --color-temple: #ea580c;
-  --color-food: #dc2626;
-  --color-nature: #059669;
-  --font-display: "Inter", system-ui, sans-serif;
-  --ease-magical: cubic-bezier(0.22, 1, 0.36, 1);
+  --font-sans: "Figtree Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-display: "Fraunces Variable", "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+
+  /* Surfaces */
+  --color-canvas: #f1eee7;   /* behind the map while tiles load */
+  --color-paper: #fdfcf9;    /* panels */
+  --color-sand: #f4f1ea;     /* hover, sunken fills */
+  --color-sand-2: #e9e4d9;   /* tracks, pressed */
+  --color-line: #e2dccf;     /* hairlines */
+  --color-line-2: #cbc3b3;   /* control borders */
+
+  /* Ink */
+  --color-ink: #1f1c18;
+  --color-ink-2: #57524a;
+  --color-ink-3: #756e62;
+
+  /* Accents */
+  --color-brand: #a8371f;
+  --color-brand-2: #8d2c17;
+  --color-brand-tint: #f7e9e3;
+  --color-leaf: #2f6f4f;       /* visited */
+  --color-leaf-tint: #e4efe8;
+  --color-sea: #2c5d8a;        /* you are here */
+  --color-sea-tint: #e3ecf4;
+  --color-turmeric: #d99a1e;   /* ratings */
+  --color-danger: #b3261e;
+  --color-danger-tint: #f9e6e3;
 }
 
-html, body, #__next {
+html,
+body {
   height: 100%;
-  margin: 0;
-  background: var(--color-bg);
-  color: var(--color-ink);
-  font-family: var(--font-display);
-  overflow: hidden;
 }
 
-/* Glassmorphic floating panel utility — light variant */
-@utility glass {
-  background: var(--color-surface);
-  backdrop-filter: blur(20px) saturate(180%);
-  -webkit-backdrop-filter: blur(20px) saturate(180%);
-  border: 1px solid rgba(17, 24, 39, 0.08);
-  border-radius: 1.25rem;
-  box-shadow: 0 10px 30px rgba(17, 24, 39, 0.12), 0 2px 6px rgba(17, 24, 39, 0.06);
+body {
+  margin: 0;
+  overflow: hidden;
+  background: var(--color-canvas);
   color: var(--color-ink);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+@layer base {
+  button:not(:disabled),
+  [role="button"],
+  select,
+  summary {
+    cursor: pointer;
+  }
+
+  /* One visible keyboard ring on every control. Fields draw their own (see .field). */
+  :where(button, a, summary, [role="button"], [tabindex]):focus-visible {
+    outline: 2px solid var(--color-brand);
+    outline-offset: 2px;
+  }
+
+  ::selection {
+    background: #f1d5ca;
+  }
+
+  /* Number fields read as plain text boxes: no spinner arrows. */
+  input[type="number"] {
+    -moz-appearance: textfield;
+    appearance: textfield;
+  }
+  input[type="number"]::-webkit-outer-spin-button,
+  input[type="number"]::-webkit-inner-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+  }
+}
+
+@layer components {
+  /* A surface that floats over the map or over the side panel. */
+  .panel {
+    background: var(--color-paper);
+    border: 1px solid var(--color-line);
+    border-radius: 12px;
+    box-shadow: 0 1px 2px rgb(31 28 24 / 0.05), 0 10px 28px -10px rgb(31 28 24 / 0.28);
+    color: var(--color-ink);
+  }
+
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    height: 36px;
+    padding: 0 12px;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    font-size: 13px;
+    font-weight: 550;
+    line-height: 1;
+    white-space: nowrap;
+    transition: background-color 120ms, border-color 120ms, color 120ms;
+  }
+  .btn:disabled {
+    opacity: 0.45;
+  }
+  .btn-sm {
+    height: 30px;
+    padding: 0 9px;
+    border-radius: 7px;
+    font-size: 12.5px;
+  }
+  .btn-icon {
+    width: 36px;
+    padding: 0;
+  }
+  .btn-sm.btn-icon {
+    width: 30px;
+  }
+  .btn-solid {
+    background: var(--color-ink);
+    color: #fff;
+  }
+  .btn-solid:hover:not(:disabled) {
+    background: #38332c;
+  }
+  .btn-outline {
+    background: #fff;
+    border-color: var(--color-line-2);
+    color: var(--color-ink);
+  }
+  .btn-outline:hover:not(:disabled) {
+    background: var(--color-sand);
+    border-color: var(--color-ink-3);
+  }
+  .btn-ghost {
+    color: var(--color-ink-2);
+  }
+  .btn-ghost:hover:not(:disabled),
+  .btn-ghost[aria-expanded="true"] {
+    background: var(--color-sand);
+    color: var(--color-ink);
+  }
+
+  /* Text inputs, selects, and button-like boxes that should look like one. */
+  .field {
+    display: flex;
+    align-items: center;
+    width: 100%;
+    min-height: 36px;
+    border: 1px solid var(--color-line-2);
+    border-radius: 8px;
+    background: #fff;
+    color: var(--color-ink);
+    font-size: 13px;
+    transition: border-color 120ms, box-shadow 120ms;
+  }
+  input.field,
+  select.field {
+    padding: 0 10px;
+  }
+  textarea.field {
+    display: block;
+    padding: 8px 10px;
+    line-height: 1.45;
+  }
+  .field:hover {
+    border-color: var(--color-ink-3);
+  }
+  .field:focus,
+  .field:focus-within {
+    border-color: var(--color-brand);
+    box-shadow: 0 0 0 3px rgb(168 55 31 / 0.14);
+    outline: none;
+  }
+  .field::placeholder,
+  .field input::placeholder {
+    color: var(--color-ink-3);
+  }
+  .field input {
+    outline: none;
+  }
+
+  .label {
+    font-size: 12px;
+    font-weight: 550;
+    color: var(--color-ink-2);
+  }
+
+  /* A filter toggle. Pressed = shown on the map; unpressed reads as an empty slot. */
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    height: 30px;
+    padding: 0 8px 0 6px;
+    border: 1px solid var(--color-line-2);
+    border-radius: 8px;
+    background: #fff;
+    color: var(--color-ink);
+    font-size: 12.5px;
+    font-weight: 500;
+    line-height: 1;
+    transition: background-color 120ms, border-color 120ms, color 120ms;
+  }
+  .chip:hover {
+    border-color: var(--color-ink-3);
+  }
+  .chip[aria-pressed="false"] {
+    border-style: dashed;
+    background: transparent;
+    color: var(--color-ink-3);
+  }
+
+  /* A choice among a few options (category, transport): icon over label. */
+  .tile {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    min-width: 0;
+    height: 52px;
+    border: 1px solid var(--color-line);
+    border-radius: 8px;
+    color: var(--color-ink-3);
+    font-size: 11.5px;
+    font-weight: 500;
+    line-height: 1;
+    transition: background-color 120ms, border-color 120ms, color 120ms;
+  }
+  .tile:hover {
+    border-color: var(--color-line-2);
+    color: var(--color-ink-2);
+  }
+  .tile[aria-checked="true"] {
+    border-color: var(--color-ink);
+    box-shadow: inset 0 0 0 1px var(--color-ink);
+    background: #fff;
+    color: var(--color-ink);
+  }
+
+  /* Two or three mutually exclusive options side by side. */
+  .seg {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: 1fr;
+    gap: 2px;
+    padding: 2px;
+    border-radius: 8px;
+    background: var(--color-sand-2);
+  }
+  .seg > button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    height: 28px;
+    border-radius: 6px;
+    color: var(--color-ink-2);
+    font-size: 12.5px;
+    font-weight: 500;
+  }
+  .seg > button[aria-pressed="true"] {
+    background: #fff;
+    box-shadow: 0 1px 2px rgb(31 28 24 / 0.14);
+    color: var(--color-ink);
+  }
+
+  /* A row in a dropdown list. */
+  .menu-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    min-height: 32px;
+    padding: 0 8px;
+    border-radius: 6px;
+    color: var(--color-ink);
+    font-size: 13px;
+    text-align: left;
+  }
+  .menu-item:hover {
+    background: var(--color-sand);
+  }
+  .menu-item[aria-selected="true"] {
+    background: var(--color-brand-tint);
+    color: var(--color-brand-2);
+    font-weight: 550;
+  }
+
+  .kbd {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 18px;
+    height: 18px;
+    padding: 0 4px;
+    border: 1px solid var(--color-line-2);
+    border-radius: 4px;
+    color: var(--color-ink-3);
+    font-family: var(--font-sans);
+    font-size: 11px;
+    line-height: 1;
+  }
+
+  /* Square buttons on the map itself (zoom, fit). */
+  .map-btn {
+    display: grid;
+    place-items: center;
+    width: 36px;
+    height: 36px;
+    color: var(--color-ink-2);
+    transition: background-color 120ms, color 120ms;
+  }
+  .map-btn:hover {
+    background: var(--color-sand);
+    color: var(--color-ink);
+  }
+
+  /* A slim scrollbar with no arrow buttons. Chromium and Safari take the
+     ::-webkit rules; Firefox, which has none, takes the standard properties. */
+  .scroll-area::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  .scroll-area::-webkit-scrollbar-thumb {
+    border: 3px solid transparent;
+    border-radius: 5px;
+    background: var(--color-line-2);
+    background-clip: content-box;
+  }
+  .scroll-area::-webkit-scrollbar-thumb:hover {
+    background-color: var(--color-ink-3);
+  }
+  @supports not selector(::-webkit-scrollbar) {
+    .scroll-area {
+      scrollbar-width: thin;
+      scrollbar-color: var(--color-line-2) transparent;
+    }
+  }
+
+  /* Popovers ease in from the side they hang off. */
+  .pop-down {
+    animation: pop-down 140ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  .pop-up {
+    animation: pop-up 140ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+}
+
+@keyframes pop-down {
+  from { opacity: 0; transform: translateY(-6px); }
+}
+@keyframes pop-up {
+  from { opacity: 0; transform: translateY(6px); }
+}
+
+/* iOS zooms the page when a focused input's text is under 16px. */
+@media (pointer: coarse) {
+  input,
+  select,
+  textarea {
+    font-size: 16px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* ── MapLibre chrome ─────────────────────────────────────────────────────── */
+
+.maplibregl-map {
+  font-family: var(--font-sans);
 }
 
 .maplibregl-ctrl-attrib {
-  background: rgba(255, 255, 255, 0.85) !important;
-  color: #374151 !important;
-  font-weight: 500;
+  background: rgb(253 252 249 / 0.88) !important;
+  color: var(--color-ink-2) !important;
+  font-size: 11px;
 }
-.maplibregl-ctrl-attrib a { color: #1f2937 !important; }
+.maplibregl-ctrl-attrib a {
+  color: var(--color-ink) !important;
+}
 
-/* MapLibre DOM markers (homes, "you are here", search pin) and popups live in
-   .maplibregl-canvas-container with z-index auto, while the deck.gl overlay
+/* MapLibre DOM markers (homes, "you are here", the search pin) and popups live
+   in .maplibregl-canvas-container with z-index auto, while the deck.gl overlay
    canvas is a map control inside .maplibregl-ctrl-top-left (z-index 2). Lift
-   them above it so the semi-transparent district fills don't tint them. */
+   them above it so the district fills don't tint them. */
 .maplibregl-marker,
 .maplibregl-popup {
   z-index: 3;
 }
 
-/* "You are here" marker */
-.current-location-marker {
+.maplibregl-popup-content {
+  padding: 6px 6px 6px 12px;
+  border: 1px solid var(--color-line);
+  border-radius: 10px;
+  background: var(--color-paper);
+  box-shadow: 0 1px 2px rgb(31 28 24 / 0.05), 0 10px 28px -10px rgb(31 28 24 / 0.35);
+  color: var(--color-ink);
+  font-size: 13px;
+}
+.maplibregl-popup-anchor-top .maplibregl-popup-tip,
+.maplibregl-popup-anchor-top-left .maplibregl-popup-tip,
+.maplibregl-popup-anchor-top-right .maplibregl-popup-tip {
+  border-bottom-color: var(--color-paper);
+}
+.maplibregl-popup-anchor-bottom .maplibregl-popup-tip,
+.maplibregl-popup-anchor-bottom-left .maplibregl-popup-tip,
+.maplibregl-popup-anchor-bottom-right .maplibregl-popup-tip {
+  border-top-color: var(--color-paper);
+}
+.maplibregl-popup-anchor-left .maplibregl-popup-tip {
+  border-right-color: var(--color-paper);
+}
+.maplibregl-popup-anchor-right .maplibregl-popup-tip {
+  border-left-color: var(--color-paper);
+}
+
+/* The popup on a search result: its name and a way to keep it. */
+.search-popup {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.search-popup strong {
+  max-width: 190px;
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* District names: real text over the map, with a white keyline so they read
+   across borders and tints. They never take the pointer, so the district
+   underneath still hovers and clicks. */
+.district-label {
+  pointer-events: none;
+}
+.district-label span {
+  display: block;
+  color: #423a30;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  text-shadow:
+    1px 0 0 #fff, -1px 0 0 #fff, 0 1px 0 #fff, 0 -1px 0 #fff,
+    1px 1px 0 #fff, -1px -1px 0 #fff, 1px -1px 0 #fff, -1px 1px 0 #fff,
+    0 0 3px #fff, 0 0 3px #fff;
+  transition: opacity 160ms;
+}
+.district-label span.is-hidden {
+  opacity: 0;
+}
+.is-placing .district-label span:not(.is-hidden) {
+  opacity: 0.45;
+}
+
+/* "You are here": a dot with a soft halo. */
+.you-marker {
   position: relative;
   width: 40px;
   height: 40px;
   pointer-events: none;
-  display: flex;
-  align-items: center;
-  justify-content: center;
 }
-.current-location-marker .cl-pin {
-  position: relative;
-  z-index: 2;
-  width: 32px;
-  height: 32px;
-  border-radius: 50%;
-  background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%);
-  color: #ffffff;
-  border: 3px solid #ffffff;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  box-shadow:
-    0 4px 12px rgba(37, 99, 235, 0.55),
-    0 0 0 1px rgba(17, 24, 39, 0.08);
-  animation: cl-bob 2.6s ease-in-out infinite;
-}
-.current-location-marker .cl-pin svg {
-  width: 18px;
-  height: 18px;
-}
-.current-location-marker .cl-pulse {
+.you-marker .you-halo {
   position: absolute;
-  inset: 4px;
+  inset: 0;
   border-radius: 50%;
-  background: rgba(37, 99, 235, 0.45);
-  animation: cl-pulse 2s ease-out infinite;
-  z-index: 1;
+  background: rgb(44 93 138 / 0.17);
 }
-.current-location-marker .cl-pulse-2 {
-  animation-delay: 1s;
-}
-@keyframes cl-pulse {
-  0%   { transform: scale(0.55); opacity: 0.85; }
-  80%  { opacity: 0; }
-  100% { transform: scale(2.4); opacity: 0; }
-}
-@keyframes cl-bob {
-  0%, 100% { transform: translateY(0); }
-  50%      { transform: translateY(-2px); }
+.you-marker .you-dot {
+  position: absolute;
+  inset: 11px;
+  border: 3px solid #fff;
+  border-radius: 50%;
+  background: var(--color-sea);
+  box-shadow: 0 0 0 1px rgb(31 28 24 / 0.12), 0 2px 5px rgb(31 28 24 / 0.3);
 }
 
-/* Home markers — minimal, no animation */
+/* Home markers: a small tile with the name set underneath. */
 .home-marker {
-  cursor: pointer;
   display: flex;
   flex-direction: column;
   align-items: center;
+  cursor: pointer;
   pointer-events: auto;
 }
 .home-marker .home-pin {
+  display: grid;
+  place-items: center;
   width: 26px;
   height: 26px;
-  border-radius: 50%;
-  background: #ffffff;
-  border: 1.5px solid #9ca3af;
-  color: #4b5563;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  box-shadow: 0 1px 3px rgba(17, 24, 39, 0.18);
+  border: 1.5px solid var(--color-ink);
+  border-radius: 8px;
+  background: #fff;
+  box-shadow: 0 1px 3px rgb(31 28 24 / 0.28);
+  color: var(--color-ink);
 }
-.home-marker .home-pin svg { width: 14px; height: 14px; }
+.home-marker .home-pin svg {
+  width: 14px;
+  height: 14px;
+}
 .home-marker .home-label {
-  margin-top: 2px;
-  padding: 0 6px;
-  font-size: 10px;
-  font-weight: 500;
-  color: #4b5563;
-  background: rgba(255, 255, 255, 0.9);
-  border-radius: 9999px;
-  box-shadow: 0 1px 2px rgba(17, 24, 39, 0.1);
-  white-space: nowrap;
   max-width: 110px;
+  margin-top: 3px;
   overflow: hidden;
+  color: var(--color-ink);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.2;
   text-overflow: ellipsis;
+  text-shadow: 0 0 2px #fff, 0 0 2px #fff, 0 0 3px #fff, 0 0 4px #fff;
+  white-space: nowrap;
 }
 .home-marker.active .home-pin {
-  background: #f59e0b;
-  border-color: #f59e0b;
-  color: #ffffff;
-}
-.home-marker.active .home-label {
-  color: #b45309;
-  background: #fef3c7;
+  background: var(--color-ink);
+  color: #fff;
 }
 
+/* ── Date picker (react-day-picker v9, themed through its variables) ─────── */
 
-/* react-day-picker v9 (class names changed from v8 — theme through its variables) */
 .rdp-vazhi .rdp-root {
-  --rdp-accent-color: #d97706;
-  --rdp-accent-background-color: #fef3c7;
-  --rdp-today-color: #b45309;
+  --rdp-accent-color: var(--color-brand);
+  --rdp-accent-background-color: var(--color-brand-tint);
+  --rdp-today-color: var(--color-brand);
   --rdp-day-height: 36px;
   --rdp-day-width: 36px;
   --rdp-day_button-height: 34px;
   --rdp-day_button-width: 34px;
+  --rdp-day_button-border-radius: 8px;
   --rdp-nav-height: 2.25rem;
   --rdp-nav_button-height: 2rem;
   --rdp-nav_button-width: 2rem;
-  --rdp-disabled-opacity: 0.35;
+  --rdp-disabled-opacity: 0.32;
   margin: 0;
   font-size: 13px;
 }
 .rdp-vazhi .rdp-month_caption {
-  font-size: 0.875rem;
+  color: var(--color-ink);
+  font-size: 13px;
   font-weight: 600;
-  color: #111827;
 }
 .rdp-vazhi .rdp-weekday {
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: #6b7280;
+  color: var(--color-ink-3);
+  font-size: 11px;
+  font-weight: 500;
   opacity: 1;
 }
+.rdp-vazhi .rdp-chevron {
+  fill: var(--color-ink-2);
+}
 .rdp-vazhi .rdp-day_button:not([disabled]):hover {
-  background: #fde68a;
+  background: var(--color-sand-2);
 }
 .rdp-vazhi .rdp-selected {
   font-size: inherit;
 }
 .rdp-vazhi .rdp-selected .rdp-day_button {
-  background: #f59e0b;
-  border-color: #f59e0b;
-  color: #ffffff;
+  border-color: var(--color-brand);
+  background: var(--color-brand);
+  color: #fff;
 }
 .rdp-vazhi .rdp-today:not(.rdp-outside):not(.rdp-selected) .rdp-day_button {
   font-weight: 700;

@@ -1,11 +1,12 @@
 "use client";
 
 import { useEffect, useRef, type RefObject } from "react";
+import { swallowNextMapClick } from "./mapClickGuard";
 
 /*
  * Escape handling is a stack: the most recently opened layer (popover, sheet,
- * date picker, …) is the one that closes. FloatingHUD registers the catch-all
- * handler (drawer / modal / placing modes) first, so it sits at the bottom.
+ * date picker, …) is the one that closes. AppShell registers the catch-all
+ * handler (open place / review / placing modes) first, so it sits at the bottom.
  * Handlers closer to the event target (e.g. an input's onKeyDown) can claim
  * Escape with `e.preventDefault()`; the stack then leaves it alone.
  */
@@ -62,6 +63,8 @@ export function useOutsideClick<T extends HTMLElement>(
     const onPointerDown = (e: PointerEvent) => {
       const el = ref.current;
       if (!el || el.contains(e.target as Node)) return;
+      // Dismissing by pressing the map must not also act on the map.
+      if (e.target instanceof Element && e.target.closest(".maplibregl-map")) swallowNextMapClick();
       latest.current();
     };
     // Capture phase: runs even if something downstream stops propagation.

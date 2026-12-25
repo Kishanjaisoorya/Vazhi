@@ -1,18 +1,18 @@
 "use client";
 
-import { motion, AnimatePresence } from "framer-motion";
-import { Navigation, Search, MapPin, X, Crosshair, Hash } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { Crosshair, LoaderCircle, LocateFixed, MapPin, Search } from "lucide-react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useTripStore } from "@/lib/store";
 import { useOutsideClick } from "@/lib/useOutsideClick";
+import { searchPlaces, type GeoResult } from "@/lib/geocode";
+import { MAP_MAX_BOUNDS } from "@/lib/types";
+import { cx } from "@/lib/cx";
 
-type NominatimHit = {
-  display_name: string;
-  lat: string;
-  lon: string;
-  place_id: number;
-};
-
+/**
+ * Where the user is now: by place search, coordinates, a click on the map, or
+ * the device's GPS. Distances to each place are measured from here.
+ * Lives in the panel's footer; its popover hangs off the footer, opening upward.
+ */
 export function LocationControl() {
   const locationMode = useTripStore((s) => s.locationMode);
   const setLocationMode = useTripStore((s) => s.setLocationMode);
@@ -22,66 +22,65 @@ export function LocationControl() {
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<"search" | "coords">("search");
   const [query, setQuery] = useState("");
-  const [results, setResults] = useState<NominatimHit[]>([]);
+  const [results, setResults] = useState<GeoResult[]>([]);
   const [loading, setLoading] = useState(false);
+  const [searchFailed, setSearchFailed] = useState(false);
   const [latInput, setLatInput] = useState("");
   const [lngInput, setLngInput] = useState("");
   const [gpsState, setGpsState] = useState<"idle" | "locating" | "error">("idle");
   const [gpsError, setGpsError] = useState<string | null>(null);
-  const popoverRef = useRef<HTMLDivElement>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const latId = useId();
+  const lngId = useId();
 
-  // Close on outside click / Escape
-  useOutsideClick(popoverRef, () => setOpen(false), open);
+  useOutsideClick(rootRef, () => setOpen(false), open);
 
-  // Debounced Nominatim search (biased to Tamil Nadu)
+  // Debounced place search. You may be starting from outside Tamil Nadu, so this
+  // covers everything the map can show rather than the state alone.
   useEffect(() => {
-    if (tab !== "search") return;
+    if (!open || tab !== "search") return;
     const q = query.trim();
-    if (q.length < 2) { setResults([]); return; }
-
+    if (q.length < 2) {
+      setResults([]); setLoading(false); setSearchFailed(false);
+      return;
+    }
     const ctrl = new AbortController();
+    setLoading(true);
     const t = setTimeout(async () => {
-      setLoading(true);
       try {
-        const url = new URL("https://nominatim.openstreetmap.org/search");
-        url.searchParams.set("q", q);
-        url.searchParams.set("format", "json");
-        url.searchParams.set("limit", "6");
-        url.searchParams.set("countrycodes", "in");
-        url.searchParams.set("viewbox", "74,16,83,6");
-        url.searchParams.set("bounded", "1");
-        const res = await fetch(url.toString(), {
-          headers: { "Accept-Language": "en" },
-          signal: ctrl.signal,
-        });
-        const data: NominatimHit[] = await res.json();
-        setResults(data);
-      } catch (err) {
-        if ((err as Error).name !== "AbortError") console.warn("[geosearch] failed", err);
+        const found = await searchPlaces(q, MAP_MAX_BOUNDS, ctrl.signal);
+        if (ctrl.signal.aborted) return;
+        setResults(found.slice(0, 8));
+        setSearchFailed(false);
+      } catch {
+        if (ctrl.signal.aborted) return;
+        setResults([]);
+        setSearchFailed(true);
       } finally {
-        setLoading(false);
+        if (!ctrl.signal.aborted) setLoading(false);
       }
-    }, 350);
-
+    }, 300);
     return () => { clearTimeout(t); ctrl.abort(); };
-  }, [query, tab]);
+  }, [query, tab, open]);
 
-  const pickHit = (h: NominatimHit) => {
-    setCurrentLocation({
-      lat: parseFloat(h.lat),
-      lng: parseFloat(h.lon),
-      label: h.display_name.split(",").slice(0, 2).join(",").trim(),
-    });
+  const pickResult = (r: GeoResult) => {
+    const area = r.context.split(",")[0]?.trim();
+    setCurrentLocation({ lat: r.lat, lng: r.lng, label: area ? `${r.name}, ${area}` : r.name });
     setOpen(false);
     setQuery("");
     setResults([]);
   };
 
+  const lat = Number(latInput);
+  const lng = Number(lngInput);
+  const coordsError =
+    !latInput || !lngInput ? null
+      : !Number.isFinite(lat) || lat < -90 || lat > 90 ? "Latitude must be between -90 and 90."
+      : !Number.isFinite(lng) || lng < -180 || lng > 180 ? "Longitude must be between -180 and 180."
+      : null;
+
   const submitCoords = () => {
-    const lat = parseFloat(latInput);
-    const lng = parseFloat(lngInput);
-    if (isNaN(lat) || isNaN(lng)) return;
-    if (lat < -90 || lat > 90 || lng < -180 || lng > 180) return;
+    if (!latInput || !lngInput || coordsError) return;
     setCurrentLocation({ lat, lng });
     setOpen(false);
     setLatInput(""); setLngInput("");
@@ -92,12 +91,12 @@ export function LocationControl() {
 
     if (typeof window === "undefined" || !navigator.geolocation) {
       setGpsState("error");
-      setGpsError("Geolocation is not supported by this browser.");
+      setGpsError("This browser can't share its location.");
       return;
     }
     if (!window.isSecureContext) {
       setGpsState("error");
-      setGpsError("GPS needs HTTPS or localhost. Open the site over https:// or http://localhost.");
+      setGpsError("GPS needs a secure page. Open the site over https:// or on localhost.");
       return;
     }
 
@@ -107,7 +106,7 @@ export function LocationControl() {
       setCurrentLocation({
         lat: pos.coords.latitude,
         lng: pos.coords.longitude,
-        label: `My GPS (\u00b1${Math.round(pos.coords.accuracy)} m)`,
+        label: `GPS fix (±${Math.round(pos.coords.accuracy)} m)`,
       });
       setGpsState("idle");
       setGpsError(null);
@@ -117,17 +116,17 @@ export function LocationControl() {
     const messageFor = (err: GeolocationPositionError) => {
       switch (err.code) {
         case err.PERMISSION_DENIED:
-          return "Location permission denied. Allow location for this site in your browser settings, then try again.";
+          return "Location access was refused. Allow it for this site in your browser settings, then try again.";
         case err.POSITION_UNAVAILABLE:
-          return "GPS position unavailable right now. Try moving to an open area or use search/lat-lng instead.";
+          return "No GPS fix right now. Try from an open area, or use the search or coordinates instead.";
         case err.TIMEOUT:
-          return "GPS request timed out. Try again.";
+          return "The GPS took too long to answer. Try again.";
         default:
-          return err.message || "Could not get GPS location.";
+          return err.message || "Couldn't get your GPS position.";
       }
     };
 
-    // First try high-accuracy. On timeout, fall back to low-accuracy (faster).
+    // High accuracy first; if that times out, settle for the faster coarse fix.
     navigator.geolocation.getCurrentPosition(
       onSuccess,
       (err) => {
@@ -135,183 +134,154 @@ export function LocationControl() {
           navigator.geolocation.getCurrentPosition(
             onSuccess,
             (err2) => {
-              console.warn("[geolocation] fallback failed:", err2);
               setGpsState("error");
               setGpsError(messageFor(err2));
             },
-            { enableHighAccuracy: false, timeout: 15000, maximumAge: 60_000 }
+            { enableHighAccuracy: false, timeout: 15000, maximumAge: 60_000 },
           );
           return;
         }
-        console.warn("[geolocation] failed:", err);
         setGpsState("error");
         setGpsError(messageFor(err));
       },
-      { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 },
     );
   };
 
+  const where = currentLocation
+    ? currentLocation.label ?? `${currentLocation.lat.toFixed(4)}, ${currentLocation.lng.toFixed(4)}`
+    : null;
+
   return (
-    <div className="flex items-center gap-2" ref={popoverRef}>
-      <div className="relative">
-        <motion.button
-          whileTap={{ scale: 0.96 }}
-          onClick={() => setOpen((o) => !o)}
-          aria-expanded={open}
-          className={`glass flex items-center gap-2 px-3.5 py-2.5 text-sm font-medium min-w-[220px] ${
-            locationMode ? "ring-2 ring-blue-500 text-blue-700" : "text-gray-800"
-          }`}
-          title="Set your current location">
-          <Navigation className={`size-4 ${locationMode ? "text-blue-600 animate-pulse" : "text-blue-500"}`} />
-          {currentLocation ? (
-            <span className="flex-1 text-left truncate">
-              {currentLocation.label ?? `You: ${currentLocation.lat.toFixed(3)}, ${currentLocation.lng.toFixed(3)}`}
-            </span>
-          ) : (
-            <span className="flex-1 text-left">{locationMode ? "Click map to set location" : "Set my location"}</span>
-          )}
-        </motion.button>
+    <div ref={rootRef}>
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
+        title={where ? `You are at ${where}` : "Set where you are now"}
+        className={cx("btn btn-ghost w-full", locationMode && "bg-sea-tint text-sea")}>
+        <LocateFixed className={cx("size-4 shrink-0", currentLocation && !locationMode && "text-sea")} />
+        <span className="truncate">{locationMode ? "Click the map" : "Location"}</span>
+      </button>
 
-        <AnimatePresence>
-          {open && (
-            <motion.div
-              initial={{ opacity: 0, y: -6, scale: 0.97 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: -6, scale: 0.97 }}
-              transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
-              className="glass absolute mt-2 left-0 w-[min(320px,calc(100vw-6rem))] max-h-[70vh] overflow-hidden flex flex-col p-3 z-30">
-              {/* Tabs */}
-              <div className="flex items-center gap-1 mb-3 bg-gray-100 rounded-lg p-1 text-xs font-medium">
-                <button
-                  onClick={() => setTab("search")}
-                  className={`flex-1 py-1.5 rounded-md flex items-center justify-center gap-1.5 ${
-                    tab === "search" ? "bg-white text-gray-900 shadow-sm" : "text-gray-500"
-                  }`}>
-                  <Search className="size-3.5" /> Search
-                </button>
-                <button
-                  onClick={() => setTab("coords")}
-                  className={`flex-1 py-1.5 rounded-md flex items-center justify-center gap-1.5 ${
-                    tab === "coords" ? "bg-white text-gray-900 shadow-sm" : "text-gray-500"
-                  }`}>
-                  <Hash className="size-3.5" /> Lat / Lng
-                </button>
+      {open && (
+        <div className="panel pop-up absolute inset-x-2 bottom-full z-30 mb-1.5 flex max-h-[min(72dvh,560px)] flex-col p-3">
+          <div className="mb-3 flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <h3 className="text-[13px] font-semibold text-ink">Where you are</h3>
+              <p className="mt-0.5 text-xs leading-snug text-ink-3">
+                {where ?? "Set it to see how far each place is from you."}
+              </p>
+            </div>
+            {currentLocation && (
+              <button
+                type="button"
+                onClick={() => setCurrentLocation(null)}
+                aria-label="Clear current location"
+                className="btn btn-outline btn-sm shrink-0">
+                Clear
+              </button>
+            )}
+          </div>
+
+          <div className="mb-2.5 grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              onClick={() => { setLocationMode(!locationMode); setOpen(false); }}
+              className="btn btn-outline btn-sm">
+              <MapPin className="size-3.5" />
+              {locationMode ? "Cancel" : "Pick on map"}
+            </button>
+            <button
+              type="button"
+              onClick={useBrowserLocation}
+              disabled={gpsState === "locating"}
+              title="Ask this device for its position"
+              className="btn btn-outline btn-sm">
+              {gpsState === "locating" ? <LoaderCircle className="size-3.5 animate-spin" /> : <Crosshair className="size-3.5" />}
+              {gpsState === "locating" ? "Locating…" : "Use GPS"}
+            </button>
+          </div>
+
+          {gpsError && (
+            <p role="alert" className="mb-2.5 rounded-lg bg-danger-tint px-2.5 py-2 text-xs leading-snug text-danger">
+              {gpsError}
+            </p>
+          )}
+
+          <div className="seg mb-2.5 shrink-0">
+            <button type="button" aria-pressed={tab === "search"} onClick={() => setTab("search")}>Search</button>
+            <button type="button" aria-pressed={tab === "coords"} onClick={() => setTab("coords")}>Coordinates</button>
+          </div>
+
+          {tab === "search" && (
+            <>
+              <div className="field shrink-0 gap-2 px-2.5">
+                <Search className="size-3.5 shrink-0 text-ink-3" />
+                <input
+                  autoFocus
+                  placeholder="Your town or area"
+                  aria-label="Search for your location"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  className="min-w-0 flex-1 bg-transparent"
+                />
+                {loading && <LoaderCircle className="size-3.5 shrink-0 animate-spin text-ink-3" aria-label="Searching" />}
               </div>
 
-              {/* Action row: click-on-map + browser location */}
-              <div className="flex gap-2 mb-3">
-                <button
-                  onClick={() => { setLocationMode(!locationMode); setOpen(false); }}
-                  className={`flex-1 flex items-center justify-center gap-1.5 text-xs font-medium px-3 py-2 rounded-lg border ${
-                    locationMode
-                      ? "bg-blue-500 text-white border-blue-500"
-                      : "bg-white text-gray-700 border-gray-200 hover:bg-gray-50"
-                  }`}>
-                  <MapPin className="size-3.5" />
-                  {locationMode ? "Cancel pick" : "Pick on map"}
-                </button>
-                <button
-                  onClick={useBrowserLocation}
-                  disabled={gpsState === "locating"}
-                  className={`flex-1 flex items-center justify-center gap-1.5 text-xs font-medium px-3 py-2 rounded-lg border ${
-                    gpsState === "locating"
-                      ? "bg-blue-50 text-blue-600 border-blue-200 cursor-wait"
-                      : "bg-white text-gray-700 border-gray-200 hover:bg-gray-50"
-                  }`}
-                  title="Use device GPS / browser location">
-                  <Crosshair className={`size-3.5 ${gpsState === "locating" ? "animate-spin" : ""}`} />
-                  {gpsState === "locating" ? "Locating\u2026" : "My GPS"}
-                </button>
-              </div>
-
-              {gpsError && (
-                <div className="mb-3 px-3 py-2 rounded-lg bg-red-50 border border-red-200 text-[11px] leading-snug text-red-700">
-                  {gpsError}
-                </div>
-              )}
-
-              {tab === "search" && (
-                <>
-                  <div className="flex items-center gap-2 bg-gray-100 rounded-lg px-2.5 py-1.5">
-                    <Search className="size-3.5 text-gray-500" />
-                    <input
-                      autoFocus
-                      placeholder="Search a place in Tamil Nadu…"
-                      value={query}
-                      onChange={(e) => setQuery(e.target.value)}
-                      className="flex-1 bg-transparent text-sm text-gray-900 placeholder-gray-400 outline-none"
-                    />
-                    {loading && <span className="text-[10px] text-gray-400">…</span>}
-                  </div>
-
-                  <ul className="overflow-y-auto mt-2 max-h-[40vh]">
-                    {!loading && query.trim().length >= 2 && results.length === 0 && (
-                      <li className="px-3 py-2 text-xs text-gray-400 italic">No results.</li>
-                    )}
-                    {results.map((h) => (
-                      <li key={h.place_id}>
-                        <button
-                          onClick={() => pickHit(h)}
-                          className="w-full text-left px-3 py-2 rounded-md hover:bg-gray-100 group">
-                          <div className="flex items-start gap-2">
-                            <MapPin className="size-3.5 text-amber-500 mt-0.5 shrink-0" />
-                            <div className="flex-1 min-w-0">
-                              <div className="text-sm text-gray-900 truncate group-hover:text-gray-700">
-                                {h.display_name.split(",")[0]}
-                              </div>
-                              <div className="text-[11px] text-gray-500 truncate">
-                                {h.display_name.split(",").slice(1, 4).join(",").trim()}
-                              </div>
-                            </div>
-                          </div>
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                  <p className="mt-2 text-[10px] text-gray-400">Powered by OpenStreetMap Nominatim</p>
-                </>
-              )}
-
-              {tab === "coords" && (
-                <div className="flex flex-col gap-2">
-                  <label className="text-[10px] uppercase tracking-[0.14em] text-gray-500 font-semibold">Latitude</label>
-                  <input
-                    type="number" step="0.000001" min={-90} max={90}
-                    placeholder="e.g. 11.1271"
-                    value={latInput}
-                    onChange={(e) => setLatInput(e.target.value)}
-                    className="bg-gray-100 rounded-lg px-3 py-2 text-sm outline-none focus:bg-gray-50 focus:ring-2 focus:ring-blue-300"
-                  />
-                  <label className="text-[10px] uppercase tracking-[0.14em] text-gray-500 font-semibold mt-1">Longitude</label>
-                  <input
-                    type="number" step="0.000001" min={-180} max={180}
-                    placeholder="e.g. 78.6569"
-                    value={lngInput}
-                    onChange={(e) => setLngInput(e.target.value)}
-                    onKeyDown={(e) => e.key === "Enter" && submitCoords()}
-                    className="bg-gray-100 rounded-lg px-3 py-2 text-sm outline-none focus:bg-gray-50 focus:ring-2 focus:ring-blue-300"
-                  />
-                  <button
-                    onClick={submitCoords}
-                    disabled={!latInput || !lngInput}
-                    className="mt-2 w-full bg-blue-600 disabled:bg-gray-300 hover:bg-blue-700 text-white text-sm font-medium py-2 rounded-lg transition">
-                    Set location
-                  </button>
-                </div>
-              )}
-            </motion.div>
+              <ul className="scroll-area mt-1.5 min-h-0 overflow-y-auto">
+                {searchFailed && <li className="px-2 py-2 text-xs text-danger">Couldn&apos;t reach the search service.</li>}
+                {!searchFailed && !loading && query.trim().length >= 2 && results.length === 0 && (
+                  <li className="px-2 py-2 text-xs text-ink-3">Nothing by that name.</li>
+                )}
+                {results.map((r) => (
+                  <li key={r.id}>
+                    <button type="button" onClick={() => pickResult(r)} className="menu-item items-start py-1.5">
+                      <MapPin className="mt-0.5 size-3.5 shrink-0 text-ink-3" />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate font-medium leading-tight">{r.name}</span>
+                        <span className="mt-0.5 block truncate text-xs text-ink-3">
+                          {[r.kind, r.context, r.state].filter(Boolean).join(" · ")}
+                        </span>
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </>
           )}
-        </AnimatePresence>
-      </div>
 
-      {currentLocation && (
-        <motion.button
-          whileTap={{ scale: 0.9 }}
-          onClick={() => setCurrentLocation(null)}
-          className="glass p-2 text-gray-600 hover:text-red-600"
-          title="Clear current location">
-          <X className="size-4" />
-        </motion.button>
+          {tab === "coords" && (
+            <form className="grid grid-cols-2 gap-x-2 gap-y-1.5" onSubmit={(e) => { e.preventDefault(); submitCoords(); }}>
+              <label htmlFor={latId} className="label">Latitude</label>
+              <label htmlFor={lngId} className="label">Longitude</label>
+              <input
+                id={latId}
+                autoFocus
+                type="number" step="any" min={-90} max={90}
+                placeholder="11.1271"
+                value={latInput}
+                onChange={(e) => setLatInput(e.target.value)}
+                className="field"
+              />
+              <input
+                id={lngId}
+                type="number" step="any" min={-180} max={180}
+                placeholder="78.6569"
+                value={lngInput}
+                onChange={(e) => setLngInput(e.target.value)}
+                className="field"
+              />
+              {coordsError && <p role="alert" className="col-span-2 text-xs text-danger">{coordsError}</p>}
+              <button
+                type="submit"
+                disabled={!latInput || !lngInput || !!coordsError}
+                className="btn btn-solid col-span-2 mt-1.5">
+                Set location
+              </button>
+            </form>
+          )}
+        </div>
       )}
     </div>
   );

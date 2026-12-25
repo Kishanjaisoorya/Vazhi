@@ -1,14 +1,18 @@
-// One-off: shrink public/tn_districts.geojson (8.4 MB) by Douglas–Peucker
-// simplification + coordinate rounding. District polygons only need to look
-// right down to ~zoom 11, so ~150 m tolerance is invisible but cuts the file
-// (and parse/GPU-upload time) by ~95 %. The original is backed up alongside.
+// Regenerates public/tn_districts.geojson (what the app loads) from the
+// full-resolution source in data/tn_districts.full.geojson, using
+// Douglas–Peucker simplification + coordinate rounding. District polygons only
+// need to look right down to ~zoom 11, so ~135 m tolerance is invisible but
+// cuts the file (and parse / GPU-upload time) by ~95 %.
+//
+// The source is never written to, so the script is safe to run repeatedly.
+//   npm run data:districts
 import { readFile, writeFile, stat } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
-const SRC = join(__dirname, "..", "public", "tn_districts.geojson");
-const BACKUP = join(__dirname, "..", "public", "tn_districts.full.geojson");
+const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const SRC = join(root, "data", "tn_districts.full.geojson");
+const OUT = join(root, "public", "tn_districts.geojson");
 
 const TOLERANCE = 0.0012; // ~135 m
 const PRECISION = 4;      // ~11 m grid
@@ -75,7 +79,6 @@ function simplifyGeometry(geom) {
 
 const raw = await readFile(SRC, "utf8");
 const fc = JSON.parse(raw);
-await writeFile(BACKUP, raw); // keep a full-resolution copy
 
 let before = 0, after = 0;
 const countPts = (g) => {
@@ -88,9 +91,8 @@ for (const f of fc.features) {
   after += countPts(f.geometry);
 }
 
-const out = JSON.stringify(fc);
-await writeFile(SRC, out);
-const sz = (await stat(SRC)).size;
+await writeFile(OUT, JSON.stringify(fc));
+const sz = (await stat(OUT)).size;
 console.log(`features: ${fc.features.length}`);
 console.log(`vertices: ${before} -> ${after} (${((1 - after / before) * 100).toFixed(1)}% removed)`);
 console.log(`size: ${(raw.length / 1e6).toFixed(2)} MB -> ${(sz / 1e6).toFixed(2)} MB`);

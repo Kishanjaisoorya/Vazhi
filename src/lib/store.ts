@@ -2,12 +2,12 @@
 
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
-import type { ZodType, ZodTypeDef } from "zod";
+import type { ZodType } from "zod";
 import { Category, Transport, CurrentLocation, SpotLenient, HomeLenient, TripExport } from "./types";
 import type { Spot, Home } from "./types";
 import type { DistrictFeature } from "./geo";
-import { findDistrictName } from "./geo";
-import { fetchSouthIndiaStations, type RailwayStation } from "./railway";
+import { fetchStations, type RailwayStation } from "./railway";
+import { newId } from "./id";
 import { createGuardedLocalStorage, NOTICE_TAGS } from "./persistence";
 import { notify } from "./notices";
 
@@ -20,11 +20,15 @@ type Filters = {
   district: string | null; // null = all
 };
 
-export type Toast = {
-  id: number;
-  msg: string;
+export type ToastOptions = {
+  /** One button on the toast, e.g. Undo. */
   action?: { label: string; onClick: () => void };
+  /** "error" tints the toast red. */
+  tone?: "error";
+  /** How long it stays up, in ms (default: 4 s, or 7 s when it has an action). */
+  duration?: number;
 };
+export type Toast = ToastOptions & { id: number; msg: string };
 
 /** What a caller must supply to add a spot; status and the list fields get defaults. */
 export type NewSpot = Omit<Spot, "status" | "packingList" | "todoList" | "gallery"> &
@@ -39,6 +43,8 @@ type State = {
   /** True once saved data has been read (or found absent) on the client. */
   hasHydrated: boolean;
   hovered: { id: string; x: number; y: number } | null;
+  /** The place whose row is under the pointer in the list; its pin is drawn larger. */
+  peekId: string | null;
   selectedId: string | null;
   reviewingId: string | null;       // drives the post-trip review modal
   addMode: boolean;
@@ -63,6 +69,7 @@ type State = {
   toggleStatus: (id: string) => void;
   markCompleted: (id: string) => void;
   setHovered: (h: { id: string; x: number; y: number } | null) => void;
+  setPeek: (id: string | null) => void;
   setSelected: (id: string | null) => void;
   setReviewing: (id: string | null) => void;
   setAddMode: (v: boolean) => void;
@@ -75,7 +82,10 @@ type State = {
   setActiveHome: (id: string | null) => void;
   toggleCategory: (c: Category) => void;
   toggleTransport: (t: Transport) => void;
+  toggleShowCompleted: () => void;
   setDistrictFilter: (d: string | null) => void;
+  /** Everything back on, and no district. */
+  resetFilters: () => void;
   setDistricts: (list: string[]) => void;
   setDistrictFeatures: (feats: DistrictFeature[]) => void;
   setSearchPin: (p: { lng: number; lat: number; label: string; district?: string } | null) => void;
@@ -83,7 +93,7 @@ type State = {
   loadRailwayStations: () => Promise<void>;
   exportData: () => string;
   importData: (json: string, mode?: "replace" | "merge") => ImportResult;
-  showToast: (msg: string, action?: Toast["action"]) => void;
+  showToast: (msg: string, opts?: ToastOptions) => void;
   dismissToast: () => void;
 };
 
@@ -130,7 +140,7 @@ export const SAMPLE_SPOTS: Spot[] = [
 /** Validate a list of records one by one; invalid ones and duplicate ids are counted, not kept. */
 function parseRecords<T extends { id: string }>(
   input: unknown,
-  schema: ZodType<T, ZodTypeDef, unknown>,
+  schema: ZodType<T>,
 ): { records: T[]; skipped: number } {
   if (!Array.isArray(input)) return { records: [], skipped: 0 };
   const records: T[] = [];
@@ -151,7 +161,7 @@ function parseRecords<T extends { id: string }>(
 /** Keep the recognised members of a saved enum list; a missing list means "everything on". */
 function parseEnumList<T extends string>(
   input: unknown,
-  schema: ZodType<T, ZodTypeDef, unknown>,
+  schema: ZodType<T>,
   fallback: readonly T[],
 ): T[] {
   if (!Array.isArray(input)) return [...fallback];
@@ -161,6 +171,14 @@ function parseEnumList<T extends string>(
     if (r.success && !out.includes(r.data)) out.push(r.data);
   }
   return out;
+}
+
+/** "Home 1", "Home 2"… — the lowest number not already used, so deleting a home never causes a duplicate name. */
+export function nextHomeName(homes: readonly Home[]): string {
+  const used = new Set(homes.map((h) => h.name.trim().toLowerCase()));
+  let n = 1;
+  while (used.has(`home ${n}`)) n += 1;
+  return `Home ${n}`;
 }
 
 /** `candidate` if it names one of `homes`, else the first home (or null). */
@@ -270,6 +288,7 @@ export const useTripStore = create<State>()(
       spots: [], // seeded with SAMPLE_SPOTS on the very first visit — see mergePersisted
       hasHydrated: false,
       hovered: null,
+      peekId: null,
       selectedId: null,
       reviewingId: null,
       addMode: false,
@@ -304,6 +323,7 @@ export const useTripStore = create<State>()(
         selectedId: st.selectedId === id ? null : st.selectedId,
         reviewingId: st.reviewingId === id ? null : st.reviewingId,
         hovered: st.hovered?.id === id ? null : st.hovered,
+        peekId: st.peekId === id ? null : st.peekId,
       })),
       toggleStatus: (id) => set((st) => ({
         spots: st.spots.map((x) =>
@@ -317,15 +337,16 @@ export const useTripStore = create<State>()(
         reviewingId: id,
       })),
       setHovered: (h) => set({ hovered: h }),
-      // Opening/closing the drawer drops any hover card so a stale one never stays frozen on screen.
-      setSelected: (id) => set({ selectedId: id, hovered: null }),
+      setPeek: (id) => set({ peekId: id }),
+      // Opening or closing a place drops any hover card, so a stale one never stays frozen on screen.
+      setSelected: (id) => set({ selectedId: id, hovered: null, peekId: null }),
       setReviewing: (id) => set({ reviewingId: id }),
       setAddMode: (v) => set((st) => ({ addMode: v, locationMode: v ? false : st.locationMode, homeAddMode: v ? false : st.homeAddMode })),
       setLocationMode: (v) => set((st) => ({ locationMode: v, addMode: v ? false : st.addMode, homeAddMode: v ? false : st.homeAddMode })),
       setHomeAddMode: (v) => set((st) => ({ homeAddMode: v, addMode: v ? false : st.addMode, locationMode: v ? false : st.locationMode })),
       setCurrentLocation: (loc) => set({ currentLocation: loc, locationMode: false }),
       addHome: (h) => {
-        const id = h.id ?? crypto.randomUUID();
+        const id = h.id ?? newId();
         set((st) => ({
           homes: [...st.homes, { id, name: h.name, lng: h.lng, lat: h.lat }],
           activeHomeId: st.activeHomeId ?? id, // first home auto-activates
@@ -354,18 +375,18 @@ export const useTripStore = create<State>()(
         if (next.has(t)) next.delete(t); else next.add(t);
         return { filters: { ...st.filters, transports: next } };
       }),
+      toggleShowCompleted: () => set((st) => ({ filters: { ...st.filters, showCompleted: !st.filters.showCompleted } })),
       setDistrictFilter: (d) => set((st) => ({ filters: { ...st.filters, district: d } })),
-      setDistricts: (list) => set({ districts: list }),
-      setDistrictFeatures: (feats) => set((st) => {
-        // If stations already loaded, tag them with their district now
-        if (st.railwayStations.length && feats.length) {
-          const tagged = st.railwayStations.map((s) =>
-            s.district ? s : { ...s, district: findDistrictName(s.lng, s.lat, feats) }
-          );
-          return { districtFeatures: feats, railwayStations: tagged };
-        }
-        return { districtFeatures: feats };
+      resetFilters: () => set({
+        filters: {
+          categories: new Set(ALL_CATEGORIES),
+          transports: new Set(ALL_TRANSPORTS),
+          showCompleted: true,
+          district: null,
+        },
       }),
+      setDistricts: (list) => set({ districts: list }),
+      setDistrictFeatures: (feats) => set({ districtFeatures: feats }),
       setSearchPin: (p) => set({ searchPin: p }),
       flyTo: (lng, lat, zoom) => set({ flyTarget: { lng, lat, zoom, nonce: Date.now() } }),
       loadRailwayStations: async () => {
@@ -373,13 +394,7 @@ export const useTripStore = create<State>()(
         if (status === "loading" || status === "ready") return;
         set({ railwayStatus: "loading" });
         try {
-          const stations = await fetchSouthIndiaStations();
-          // Tag each station with its TN district if we have polygons (for counts)
-          const feats = get().districtFeatures;
-          const tagged = feats.length
-            ? stations.map((s) => ({ ...s, district: findDistrictName(s.lng, s.lat, feats) }))
-            : stations;
-          set({ railwayStations: tagged, railwayStatus: "ready" });
+          set({ railwayStations: await fetchStations(), railwayStatus: "ready" });
         } catch (err) {
           console.warn("[store] loadRailwayStations failed", err);
           set({ railwayStatus: "error" });
@@ -426,6 +441,7 @@ export const useTripStore = create<State>()(
             selectedId: null,
             reviewingId: null,
             hovered: null,
+            peekId: null,
           });
           return { ok: true, spots: spots.length, homes: homes.length, skippedSpots, skippedHomes };
         }
@@ -448,7 +464,7 @@ export const useTripStore = create<State>()(
         });
         return { ok: true, spots: newSpots.length, homes: newHomes.length, skippedSpots, skippedHomes };
       },
-      showToast: (msg, action) => set({ toast: { id: Date.now(), msg, action } }),
+      showToast: (msg, opts) => set({ toast: { ...opts, id: Date.now(), msg } }),
       dismissToast: () => set({ toast: null }),
     }),
     {

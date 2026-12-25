@@ -268,3 +268,27 @@ export function labelAnchor(f: DistrictFeature, precision = 0.002): Position | n
   }
   return largest ? polylabel(largest, precision) : null;
 }
+
+/** Bounding box of a feature's outer rings: [minLng, minLat, maxLng, maxLat]. */
+export function bboxOfFeature(f: DistrictFeature): [number, number, number, number] {
+  const g = f.geometry;
+  const polygons: Position[][][] = g.type === "Polygon" ? [g.coordinates] : g.coordinates;
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const poly of polygons) {
+    for (const [x, y] of poly[0] ?? []) {
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+    }
+  }
+  return [minX, minY, maxX, maxY];
+}
+
+/** Shell area of a feature's largest polygon, in squared degrees — good for
+ *  ranking districts by size, not a real-world area. */
+export function featureArea(f: DistrictFeature): number {
+  const g = f.geometry;
+  const polygons: Position[][][] = g.type === "Polygon" ? [g.coordinates] : g.coordinates;
+  return polygons.reduce((max, poly) => (poly[0] ? Math.max(max, ringArea(poly[0])) : max), 0);
+}

@@ -1,176 +1,126 @@
 # Vazhi · வழி
 
-> **A map-first trip planner for Tamil Nadu** — drop spots, plan routes, track distances from home, filter by district and transport, and review every journey with photos and ratings.
+A map-first trip planner for Tamil Nadu. Save the places you want to see, plan each visit, see how far each one is from home, and keep a record of the ones you have been to.
 
-Built with **Next.js 15 (App Router) · React 19 · MapLibre GL · Deck.gl 9 · Tailwind v4 · Framer Motion · Zustand · TypeScript**.
+*Vazhi* (வழி) is Tamil for "the way".
 
----
+Built with Next.js 15, React 19, MapLibre GL, deck.gl, Tailwind CSS 4, Zustand and TypeScript.
 
-## ✨ What's new
+## What it does
 
-- **Keyless vector basemap** — the map uses [OpenFreeMap](https://openfreemap.org)'s Positron style (OpenStreetMap data, no API key), so roads, towns and street names render everywhere. The basemap's own labels only appear from zoom 9, keeping the district labels as the primary text at state level.
-- **Place search (TN-only, district-aware)** — a search bar at the top-center finds any place in Tamil Nadu via OpenStreetMap. Select a district first and the search is automatically limited to that district. Picking a result flies the map there, drops a labeled pin, and offers a one-tap **Add** to save it as a trip spot.
-- **Much faster map load** — the district geometry is pre-simplified (8.45 MB → 0.38 MB), so the map appears almost instantly instead of taking ~1 minute.
-- **Clearer placing experience** — while dropping a spot / home / location, district fills and labels fade back so the basemap and existing pins stay readable.
-- **Pins always on top** — the search pin now renders above the district color layer (no more pins hidden under a selected district's tint).
+- **A map of the whole state.** All 38 districts, drawn and labelled. Click one to narrow the map, the list and the search to it.
+- **Places.** Add a place by clicking the map or by searching for it. Each one has a category (temple, food, hills, shopping), how you will get there, a date, who you are going with, a budget, notes, a packing list, a to-do list and a photo.
+- **A list beside the map.** Places still to visit come first, soonest date on top, then the ones you have visited. Hovering a row picks out its pin; clicking it opens the place.
+- **Search.** Finds places inside Tamil Nadu as you type (or inside the selected district). Press `/` to jump to it, Enter to see a result on the map, Ctrl + Enter to add it.
+- **Filters.** By category, by transport and by visited or not. The category filters are also the map's legend.
+- **Distances.** Set where you are (search, coordinates, a click on the map, or GPS) and save one or more homes. Every place shows its straight-line distance from you, or from the home you select.
+- **Railway stations.** With a district selected and Train switched on, its stations appear on the map.
+- **Reviews.** Mark a place as visited and give it a rating, a few words and photos.
+- **Backup.** Save the trip to a JSON file and load it again, added to or in place of the current trip. Deletes and imports can be undone.
+- **Phones.** Under 1024 px the panel becomes a drawer, the search moves onto the map and an open place is a bottom sheet.
 
----
+The trip is stored in the browser (localStorage). There is no account and no server.
 
-## 📖 About the project
+## Getting started
 
-Most trip planners are list-first — endless forms, dropdowns, and tables. **Vazhi flips that around.** The map *is* the app: the entire screen is an interactive Tamil Nadu map, and every action (adding a destination, picking your home, checking the distance to a temple) happens directly on it.
-
-It was built to solve a real, everyday problem: planning weekend trips around Tamil Nadu when you have *multiple homes* (parents' place, in-laws, rental), care about *district-level filtering* (you don't want to see Madurai spots when you're planning a Coimbatore weekend), and want to *remember and review* the places you've already visited.
-
-### What you can do with it
-
-- 🗺️ **See all 38 TN districts** with clear colored borders, click to focus
-- � **Search any place in Tamil Nadu** with a Google-Maps-style search bar — results are restricted to TN, and when a district is selected they're narrowed to *just that district*. Pick a result to fly there, drop a pin, and add it straight to your trip
-- 📍 **Drop spots** anywhere on the map — temples, restaurants, hill stations, shopping
-- 📝 **Plan each spot** with photos, dates, budget (₹), notes, packing list, and a per-place todo list
-- 🏠 **Manage multiple homes** and pick one as "active" — all distances are measured from it
-- 🧭 **Set your current location** four ways: place search, lat/lng input, click on the map, or "My GPS"
-- 🚆 **Toggle South India railway stations** — when a district is selected, see every station in that district as a green dot
-- 🔍 **Filter by district + category + transport** — borders are used for accurate point-in-polygon filtering
-- 🫥 **Distraction-free placing** — while you're dropping a spot, home, or location, the district fills fade back so the roads and pins underneath stay clearly visible
-- ⭐ **Review completed trips** with star ratings and a photo gallery
-- 💾 **Export / import** your full trip as a JSON file (Merge or Replace)
-
-### Why these tech choices
-
-- **MapLibre GL** — open-source, no API keys, smooth 60 fps panning at any zoom.
-- **Deck.gl** — GPU-accelerated icon and scatterplot layers, so thousands of stations render instantly.
-- **Zustand** — single tiny store, no boilerplate, no providers.
-- **Tailwind v4** — `@theme` and `@utility` make the glassmorphism UI a one-liner.
-- **Local railway data** — no rate-limited API call; all 8,700 stations ship with the app.
-- **Pre-simplified district polygons** — the TN district geometry is simplified at build time (8.45 MB → 0.38 MB, ~96% smaller) so the map loads in a fraction of the time with no visible quality loss.
-
----
-
-## 🚀 Install on a new system
-
-### Prerequisites
-
-| Tool | Version | Why |
-|---|---|---|
-| **Node.js** | 18.18+ (20 LTS recommended) | Required by Next.js 15 |
-| **npm** | 9+ (ships with Node) | Package manager |
-| **Git** | any recent | To clone the repo |
-| Browser | Chrome / Edge / Firefox / Safari (modern) | App runs in-browser |
-
-Check what you have:
+You need Node.js 20 or newer.
 
 ```bash
-node -v   # should print v18.18 or newer
-npm -v
-git --version
-```
-
-If Node is missing, install it from <https://nodejs.org> (pick the LTS installer) or via a version manager:
-
-- **Windows:** `winget install OpenJS.NodeJS.LTS`
-- **macOS:** `brew install node@20`
-- **Linux:** [NodeSource setup script](https://github.com/nodesource/distributions)
-
-### Step-by-step
-
-```bash
-# 1. Clone the repo
-git clone https://github.com/<your-username>/vazhi.git
-cd vazhi
-
-# 2. Install dependencies
-#    React 19 is still RC, so legacy peer ranges are required
-npm install --legacy-peer-deps
-
-# 3. Start the dev server (Turbopack)
+npm install
 npm run dev
 ```
 
-Open <http://localhost:3000> in your browser. You should see the Tamil Nadu map with five sample spots already dropped (Meenakshi Temple, Marina Beach, Ooty, etc.).
+Open <http://localhost:3000>. On a first visit the map shows five sample places.
 
-### Common install issues
-
-| Problem | Fix |
-|---|---|
-| `ERESOLVE could not resolve` on `npm install` | You forgot `--legacy-peer-deps`. React 19 RC needs it. |
-| `Error: Cannot find module 'next'` | `node_modules` is missing — re-run install. |
-| Map is blank | Check the browser console for `[MapLibre]` warnings. Most often it's a network block on `tiles.openfreemap.org` (corporate proxy). |
-| Geolocation never returns | The page must be served over **HTTPS** or from **localhost**. `http://192.168.x.x:3000` won't work — Chrome blocks it. |
-| `railway_status: "error"` in console | Make sure `public/india_railway_stations.geojson` (~4 MB) is present. It ships with the repo. |
-
-### Production build
+For a production build:
 
 ```bash
-npm run build       # compile
-npm start           # serve the production build on :3000
+npm run build
+npm start
 ```
 
-### Other scripts
+### Scripts
 
 | Script | What it does |
 |---|---|
-| `npm run dev` | Next dev server with Turbopack (hot reload) |
+| `npm run dev` | Development server (Turbopack) |
 | `npm run build` | Production build |
-| `npm start` | Run the production build |
+| `npm start` | Serve the production build |
 | `npm run lint` | ESLint |
-| `npm run typecheck` | `tsc --noEmit` (no emit, type check only) |
+| `npm run typecheck` | TypeScript, no output |
+| `npm run data:districts` | Rebuild `public/tn_districts.geojson` from the full-resolution source |
+| `npm run data:stations` | Rebuild `public/tn_railway_stations.json` from the all-India source |
 
-> **Maintenance script:** `node scripts/simplify-districts.mjs` regenerates the simplified `public/tn_districts.geojson` from the full-resolution source (`public/tn_districts.full.geojson`). Only needed if you replace the district source data.
+### If something goes wrong
 
----
-
-## 📦 Tech stack
-
-| Layer | Tech |
+| Problem | Likely cause |
 |---|---|
-| Framework | Next.js 15 (App Router) + React 19 RC |
-| Map engine | MapLibre GL 4 + Deck.gl 9 (`MapboxOverlay`, `IconLayer`, `ScatterplotLayer`) |
-| State | Zustand 5 |
-| Styling | Tailwind v4 beta (`@theme`, `@utility`) |
-| Animations | Framer Motion 11, GSAP 3 |
-| Dates / forms | react-day-picker 9, date-fns 4 |
-| Icons | Lucide React |
-| Validation | Zod 3 |
-| Geocoding | Nominatim (OpenStreetMap) — bounded to TN bbox |
+| The map is blank | `tiles.openfreemap.org` is blocked (a corporate proxy, usually). The browser console shows `[MapLibre]` warnings. |
+| Search finds nothing | `photon.komoot.io` is unreachable. The app falls back to Nominatim; if both are blocked, search stays empty. |
+| GPS does nothing | Browsers only share a location with pages on HTTPS or `localhost`. `http://192.168.x.x:3000` will not work. |
 
----
+## How it is built
 
-## 🗂️ Project structure
+| Layer | Used |
+|---|---|
+| Framework | Next.js 15 (App Router), React 19 |
+| Map | MapLibre GL 5 for the basemap, deck.gl 9 for districts, pins and stations |
+| State | Zustand 5, persisted to localStorage |
+| Styling | Tailwind CSS 4, with a small set of component classes in `globals.css` |
+| Type | Figtree (interface) and Fraunces (names and titles), self-hosted through Fontsource |
+| Icons | Lucide |
+| Dates | react-day-picker 9, date-fns 4 |
+| Validation | Zod 4 |
+| Motion | Framer Motion 11 |
+
+### Project structure
 
 ```
 vazhi/
-├─ public/
-│  └─ india_railway_stations.geojson   # ~4 MB, ~8,700 stations
-├─ src/
-│  ├─ app/                  # Next.js App Router entry + globals.css
-│  ├─ components/
-│  │  ├─ map/               # MapShell, iconAtlas
-│  │  └─ hud/               # Floating UI: filters, drawers, modals, DataIO, PlaceSearch
-│  └─ lib/
-│     ├─ store.ts           # Zustand store
-│     ├─ types.ts           # Zod schemas
-│     ├─ geo.ts             # Point-in-polygon helpers
-│     ├─ geocode.ts         # Nominatim place search, bounded to Tamil Nadu
-│     ├─ distance.ts        # Haversine
-│     ├─ railway.ts         # Local stations loader
-│     └─ mapStyle.ts        # Basemap style URL + label zoom rule
+├─ data/                       # Source data, not served
+│  ├─ tn_districts.full.geojson
+│  └─ india_railway_stations.geojson
+├─ public/                     # Generated from data/ by the scripts below
+│  ├─ tn_districts.geojson     # 38 districts, simplified (about 0.4 MB)
+│  └─ tn_railway_stations.json # 536 stations, tagged with their district
 ├─ scripts/
-│  └─ simplify-districts.mjs  # One-off: shrink the district GeoJSON (Douglas–Peucker)
-├─ package.json
-└─ README.md
+│  ├─ simplify-districts.mjs
+│  └─ build-stations.mjs
+└─ src/
+   ├─ app/                     # Layout, page, globals.css, icon
+   ├─ components/
+   │  ├─ AppShell.tsx          # Side panel beside the map; drawer and sheet on phones
+   │  ├─ Brand.tsx
+   │  ├─ TripPersistence.tsx   # Restores the saved trip, shows storage notices
+   │  ├─ map/                  # MapShell (map, layers, markers), iconAtlas (pins)
+   │  └─ hud/                  # Everything in the panel: search, filters, list,
+   │                           # place editor, review, location, homes, backup
+   └─ lib/
+      ├─ store.ts              # The trip: state, actions, persistence
+      ├─ types.ts              # Zod schemas and shared constants
+      ├─ catalog.ts            # Category and transport labels, colours, icons
+      ├─ spotFilter.ts         # One filter for both the map and the list
+      ├─ geo.ts                # Point-in-polygon, label anchors, bounding boxes
+      ├─ labels.ts             # Which district names fit at a given zoom
+      ├─ geocode.ts            # Place search (Photon, Nominatim as fallback)
+      ├─ mapStyle.ts           # Basemap style, tints and label rules
+      └─ …                     # Distance, images, ids, hooks, storage adapter
 ```
 
----
+### Design
 
-## 📤 Import / export format
+The interface is deliberately quiet: warm paper panels, near-black ink and a single accent (a kumkum red). Colour otherwise belongs to the map. Each category has one colour and one glyph, and the pin, the legend, the list and the editor all take them from `src/lib/catalog.ts`. A pin is filled while a place is still to visit and hollow with a tick once it has been visited.
 
-Click the **Data** button in the top-left HUD to export. The file looks like this:
+The colours and the component classes (`.btn`, `.field`, `.chip`, `.panel` and so on) live in `src/app/globals.css`.
+
+## Backup file format
+
+**Backup → Save to a file** writes a file like this:
 
 ```json
 {
   "version": 1,
-  "exportedAt": "2026-05-25T12:34:56.000Z",
+  "exportedAt": "2026-12-25T12:34:56.000Z",
   "spots": [
     {
       "id": "1",
@@ -187,34 +137,31 @@ Click the **Data** button in the top-left HUD to export. The file looks like thi
   ],
   "homes": [{ "id": "uuid", "name": "Home 1", "lng": 80.27, "lat": 13.08 }],
   "activeHomeId": "uuid",
-  "currentLocation": { "lng": 80.27, "lat": 13.08, "label": "My GPS" }
+  "currentLocation": { "lng": 80.27, "lat": 13.08, "label": "Chennai" }
 }
 ```
 
-- **Merge** (default, safe): adds new entries without touching existing ones (dedup by `id`).
-- **Replace**: wipes current data and loads the file. Asks for confirmation.
-- Records are validated one by one. A spot or home with an unknown `category`/`transport`, coordinates outside the map, or a missing `id` is skipped and counted in the confirmation toast; the rest of the file still loads.
+When loading a file:
 
----
+- **Add to my trip** adds the places and homes you do not have yet (matched by `id`). Nothing is removed.
+- **Replace my trip** swaps the whole trip for the file.
+- Either one can be undone from the notice that follows.
+- Records are checked one by one. A place or home with an unknown `category` or `transport`, coordinates off the map, or no `id` is skipped and counted in the notice; the rest of the file still loads.
 
-## 🌐 Data sources & credits
+## Data and credits
 
-- **District polygons** — [`datta07/INDIAN-SHAPEFILES`](https://github.com/datta07/INDIAN-SHAPEFILES) (38 TN districts)
-- **Railway stations** — Bundled GeoJSON, filtered to South India (TN, KL, KA, AP, TG, PY, GA)
-- **Basemap** — [OpenFreeMap](https://openfreemap.org) Positron style: vector tiles in the [OpenMapTiles](https://www.openmaptiles.org/) schema, data © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors. No API key, no usage limits.
-- **Geocoding** — [Nominatim](https://nominatim.org), bounded to Tamil Nadu
+- **District boundaries:** [datta07/INDIAN-SHAPEFILES](https://github.com/datta07/INDIAN-SHAPEFILES), simplified by `scripts/simplify-districts.mjs`.
+- **Railway stations:** an all-India station list, reduced by `scripts/build-stations.mjs` to the stations inside a Tamil Nadu district.
+- **Basemap:** [OpenFreeMap](https://openfreemap.org) Positron style, vector tiles in the [OpenMapTiles](https://www.openmaptiles.org/) schema, data © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors. No API key.
+- **Place search:** [Photon](https://photon.komoot.io) by Komoot, with [Nominatim](https://nominatim.org) as a fallback. Both use OpenStreetMap data.
+- **Icons:** [Lucide](https://lucide.dev). **Type:** [Figtree](https://fonts.google.com/specimen/Figtree) and [Fraunces](https://fonts.google.com/specimen/Fraunces), both under the SIL Open Font License.
 
----
+## Good to know
 
-## ⚠️ Notes & caveats
+- Distances are straight lines, not routes. The app does not plan a route between places.
+- The trip lives in this browser only (localStorage key `vazhi-trip`). Clearing site data removes it, so save a backup file now and then. Photos are scaled down to 1280 px JPEGs before they are stored; if storage still fills up (browsers allow about 5 MB), the app says so instead of dropping the change.
+- The public search services are shared and free. They are fine for personal use; for anything heavier, run your own Photon instance.
 
-- React 19 is still RC — `--legacy-peer-deps` is required.
-- Your trip is saved in the browser's **localStorage** (key `vazhi-trip`) and restored on reload. Photos are downscaled to 1280 px JPEGs before saving; if storage still fills up (browsers allow roughly 5 MB), the app tells you instead of silently dropping the change. Clearing site data wipes it, so **Export** now and then.
-- Nominatim is rate-limited (~1 req/sec). For heavy use, host your own or proxy via Mapbox.
-- Geolocation requires **HTTPS** or `localhost`.
+## License
 
----
-
-## 📄 License
-
-MIT — fork it, ship it, make it yours.
+MIT

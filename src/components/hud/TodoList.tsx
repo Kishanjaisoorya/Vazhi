@@ -3,88 +3,82 @@
 import { useState } from "react";
 import { Check, Plus, X } from "lucide-react";
 import type { TodoItem } from "@/lib/types";
+import { newId } from "@/lib/id";
+import { cx } from "@/lib/cx";
 
+/** A short checklist: type and press Enter to add, tick to mark done. */
 export function TodoList({
   items,
   onChange,
-  placeholder = "Add an item…",
-  emptyHint,
+  label,
+  placeholder = "Add an item",
 }: {
   items: TodoItem[];
   onChange: (next: TodoItem[]) => void;
+  /** Names the list for screen readers, e.g. "Things to pack". */
+  label: string;
   placeholder?: string;
-  emptyHint?: string;
 }) {
   const [draft, setDraft] = useState("");
 
   const add = () => {
     const text = draft.trim();
     if (!text) return;
-    onChange([...items, { id: crypto.randomUUID(), text, done: false }]);
+    onChange([...items, { id: newId(), text, done: false }]);
     setDraft("");
   };
 
-  const toggle = (id: string) =>
-    onChange(items.map((it) => (it.id === id ? { ...it, done: !it.done } : it)));
-
+  const toggle = (id: string) => onChange(items.map((it) => (it.id === id ? { ...it, done: !it.done } : it)));
   const remove = (id: string) => onChange(items.filter((it) => it.id !== id));
-
-  const doneCount = items.filter((i) => i.done).length;
 
   return (
     <div>
-      <div className="flex gap-2">
+      {items.length > 0 && (
+        <ul className="mb-1.5" aria-label={label}>
+          {items.map((it) => (
+            <li key={it.id} className="group -mx-1.5 flex items-center gap-2.5 rounded-md px-1.5 py-1 hover:bg-sand">
+              <button
+                type="button"
+                role="checkbox"
+                aria-checked={it.done}
+                aria-label={it.text}
+                onClick={() => toggle(it.id)}
+                className={cx(
+                  "grid size-[18px] shrink-0 place-items-center rounded-[5px] border transition-colors",
+                  it.done ? "border-leaf bg-leaf text-white" : "border-line-2 bg-white hover:border-ink-3",
+                )}>
+                {it.done && <Check className="size-3" strokeWidth={3} />}
+              </button>
+              <span className={cx("min-w-0 flex-1 break-words text-[13px]", it.done ? "text-ink-3 line-through" : "text-ink")}>
+                {it.text}
+              </span>
+              <button
+                type="button"
+                onClick={() => remove(it.id)}
+                aria-label={`Remove ${it.text}`}
+                className="grid size-6 shrink-0 place-items-center rounded text-ink-3 opacity-0 transition-opacity hover:bg-sand-2 hover:text-danger focus-visible:opacity-100 group-hover:opacity-100 pointer-coarse:opacity-100">
+                <X className="size-3.5" />
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      <div className="flex gap-1.5">
         <input
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), add())}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") { e.preventDefault(); add(); }
+          }}
           placeholder={placeholder}
-          className="flex-1 bg-gray-100 text-gray-900 placeholder-gray-400 rounded-lg px-3 py-2 text-sm outline-none focus:bg-gray-50 focus:ring-2 focus:ring-amber-300"
+          aria-label={`Add to ${label.toLowerCase()}`}
+          className="field"
         />
-        <button
-          onClick={add}
-          aria-label="Add"
-          className="rounded-lg bg-gray-900 text-white px-3 grid place-items-center hover:bg-gray-700">
+        <button type="button" onClick={add} disabled={!draft.trim()} aria-label="Add" className="btn btn-outline btn-icon shrink-0">
           <Plus className="size-4" />
         </button>
       </div>
-
-      {items.length > 0 ? (
-        <>
-          <ul className="mt-2 space-y-1">
-            {items.map((it) => (
-              <li
-                key={it.id}
-                className="group flex items-center gap-2 rounded-md px-2 py-1.5 hover:bg-gray-100">
-                <button
-                  onClick={() => toggle(it.id)}
-                  aria-label={it.done ? "Mark not done" : "Mark done"}
-                  className={`size-4 rounded border grid place-items-center transition-colors ${
-                    it.done
-                      ? "bg-emerald-500 border-emerald-500 text-white"
-                      : "border-gray-300 hover:border-amber-500"
-                  }`}>
-                  {it.done && <Check className="size-3" />}
-                </button>
-                <span className={`flex-1 text-sm ${it.done ? "line-through text-gray-400" : "text-gray-800"}`}>
-                  {it.text}
-                </span>
-                <button
-                  onClick={() => remove(it.id)}
-                  aria-label="Delete item"
-                  className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100 text-gray-400 hover:text-red-500 transition-opacity">
-                  <X className="size-3.5" />
-                </button>
-              </li>
-            ))}
-          </ul>
-          <div className="mt-1.5 text-[11px] text-gray-500">
-            {doneCount} / {items.length} done
-          </div>
-        </>
-      ) : emptyHint ? (
-        <div className="mt-2 text-xs text-gray-400 italic">{emptyHint}</div>
-      ) : null}
     </div>
   );
 }

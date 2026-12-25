@@ -2,16 +2,16 @@
 
 import { useEffect, useLayoutEffect } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { AlertTriangle, Info, X } from "lucide-react";
+import { Info, TriangleAlert, X } from "lucide-react";
 import { tripStorage, useTripStore } from "@/lib/store";
 import { useNotices, type NoticeKind } from "@/lib/notices";
 
 const AUTO_HIDE_MS = 6000;
 
 const tone: Record<NoticeKind, string> = {
-  info: "border-sky-200 bg-sky-50/95 text-sky-900",
-  warning: "border-amber-200 bg-amber-50/95 text-amber-900",
-  error: "border-rose-200 bg-rose-50/95 text-rose-900",
+  info: "border-sea/25 bg-sea-tint text-sea",
+  warning: "border-turmeric/40 bg-[#fbf2dc] text-[#6b4a05]",
+  error: "border-danger/25 bg-danger-tint text-danger",
 };
 
 /**
@@ -19,7 +19,7 @@ const tone: Record<NoticeKind, string> = {
  *
  * The store is created with `skipHydration`, so the server HTML and the first
  * client render both show an empty trip: no hydration mismatch and no flash of
- * the sample spots over someone's real data. This layout effect then reads
+ * the sample places over someone's real data. This layout effect then reads
  * localStorage synchronously, before the first paint, so the saved trip is in
  * the very first frame.
  */
@@ -47,22 +47,23 @@ export function TripPersistence() {
         <motion.div
           key={`${notice.tag}:${notice.text}`}
           role={notice.kind === "error" ? "alert" : "status"}
-          initial={{ opacity: 0, y: 16, x: "-50%" }}
+          initial={{ opacity: 0, y: 12, x: "-50%" }}
           animate={{ opacity: 1, y: 0, x: "-50%" }}
-          exit={{ opacity: 0, y: 16, x: "-50%" }}
-          transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
-          className={`fixed bottom-24 left-1/2 z-[60] flex w-[min(92vw,480px)] items-start gap-3 rounded-2xl border px-4 py-3 text-sm shadow-xl backdrop-blur ${tone[notice.kind]}`}
+          exit={{ opacity: 0, y: 12, x: "-50%" }}
+          transition={{ duration: 0.2 }}
+          className={`fixed bottom-24 left-1/2 z-[70] flex w-[min(92vw,480px)] items-start gap-2.5 rounded-xl border px-3.5 py-3 text-[13px] shadow-[0_10px_28px_-10px_rgb(31_28_24/0.35)] ${tone[notice.kind]}`}
         >
           {notice.kind === "info" ? (
             <Info className="mt-0.5 size-4 shrink-0" />
           ) : (
-            <AlertTriangle className="mt-0.5 size-4 shrink-0" />
+            <TriangleAlert className="mt-0.5 size-4 shrink-0" />
           )}
           <p className="flex-1 leading-snug">{notice.text}</p>
           <button
+            type="button"
             onClick={() => dismiss(notice.tag)}
             aria-label="Dismiss"
-            className="-m-1 rounded-full p-1 hover:bg-black/5"
+            className="-m-1 grid size-7 shrink-0 place-items-center rounded-md hover:bg-black/5"
           >
             <X className="size-4" />
           </button>

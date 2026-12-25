@@ -22,17 +22,21 @@ export function useMediaQuery(query: string, serverDefault = false): boolean {
   );
 }
 
-/** Live layout height (untransformed) of an element, via ResizeObserver. */
-export function useElementHeight(ref: RefObject<HTMLElement | null>): number {
-  const [height, setHeight] = useState(0);
+/** Live layout size (untransformed) of an element, via ResizeObserver. */
+export function useElementSize(ref: RefObject<HTMLElement | null>): { width: number; height: number } {
+  const [size, setSize] = useState({ width: 0, height: 0 });
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const measure = () => setHeight(el.offsetHeight);
+    const measure = () =>
+      setSize((prev) =>
+        prev.width === el.offsetWidth && prev.height === el.offsetHeight
+          ? prev
+          : { width: el.offsetWidth, height: el.offsetHeight });
     measure();
     const ro = new ResizeObserver(measure);
     ro.observe(el);
     return () => ro.disconnect();
   }, [ref]);
-  return height;
+  return size;
 }

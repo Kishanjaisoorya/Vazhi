@@ -1,48 +1,54 @@
+import { CATEGORIES } from "@/lib/catalog";
+import { Category, SpotStatus } from "@/lib/types";
+
 /**
- * Generates an off-screen canvas atlas containing 8 marker variants:
- *   {category} x {status}  →  4 categories × 2 statuses
+ * The map pins, drawn once onto an off-screen canvas: one cell per
+ * {category} × {status}.
  *
- * Visuals (no emoji):
- *   - Pin fill color  = category
- *   - Outer ring color = status (amber = pending, green = completed)
- *   - White inner disc with status-colored core for clarity
+ *   still to visit → a pin filled with the category colour, its glyph in white
+ *   visited        → the same pin hollowed out, with a tick in the category colour
  *
- * The atlas is handed to deck.gl's IconLayer as a PNG data URL — its
- * `iconAtlas` prop is typed `string | Texture` — built once and cached.
+ * The atlas is handed to deck.gl's IconLayer as a PNG data URL (its `iconAtlas`
+ * prop is typed `string | Texture`).
  */
 
-const CELL = 96;
-const COLS = 2; // status columns: pending, completed
-const ROWS = 4; // category rows: temple, food, hills, shopping
+const CELL = 128;
+const HEAD_Y = 46;  // centre of the round head
+const HEAD_R = 31;
+/** Atlas y of the pin's tip. Anchoring the icon there puts the tip — not the
+ *  middle of the pin — on the place's coordinate. */
+const TIP_Y = 114;
+const OUTLINE = 7;  // white keyline around the pin, in atlas px
+const GLYPH = 38;   // box the 24×24 glyph is scaled to
 
-const CATEGORIES = ["temple", "food", "hills", "shopping"] as const;
-const STATUSES = ["pending", "completed"] as const;
+const CATS = Category.options;
+const STATUSES = SpotStatus.options;
 
-const CATEGORY_COLOR: Record<string, string> = {
-  temple: "#ea580c",    // orange
-  food: "#dc2626",      // red
-  hills: "#059669",     // green
-  shopping: "#7c3aed",  // purple
+type Draw = (ctx: CanvasRenderingContext2D) => void;
+const path = (d: string): Draw => (ctx) => ctx.stroke(new Path2D(d));
+const all = (...parts: Draw[]): Draw => (ctx) => parts.forEach((p) => p(ctx));
+
+/** Lucide's glyphs (ISC licence) as 24×24 stroke paths — the same icons the panel uses. */
+const GLYPHS: Record<Category, Draw> = {
+  temple: all(path("M3 22h18"), path("M6 18v-7"), path("M10 18v-7"), path("M14 18v-7"), path("M18 18v-7"), path("M12 2l8 5H4z")),
+  food: all(path("M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2"), path("M7 2v20"), path("M21 15V2a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3Zm0 0v7")),
+  hills: path("m8 3 4 8 5-5 5 15H2L8 3z"),
+  shopping: all(path("M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z"), path("M3 6h18"), path("M16 10a4 4 0 0 1-8 0")),
 };
-const STATUS_RING: Record<string, string> = {
-  pending: "#f59e0b",   // amber
-  completed: "#16a34a", // green
-};
+const TICK = path("M20 6 9 17l-5-5");
 
 let cached: string | null = null;
 
 export function buildIconAtlas(): string {
   if (cached) return cached;
   const canvas = document.createElement("canvas");
-  canvas.width = CELL * COLS;
-  canvas.height = CELL * ROWS;
+  canvas.width = CELL * STATUSES.length;
+  canvas.height = CELL * CATS.length;
   const ctx = canvas.getContext("2d")!;
 
-  CATEGORIES.forEach((cat, row) => {
-    STATUSES.forEach((st, col) => {
-      const x = col * CELL;
-      const y = row * CELL;
-      drawPin(ctx, x, y, CATEGORY_COLOR[cat], STATUS_RING[st], st === "completed");
+  CATS.forEach((cat, row) => {
+    STATUSES.forEach((status, col) => {
+      drawPin(ctx, col * CELL, row * CELL, CATEGORIES[cat].color, status === "completed" ? null : GLYPHS[cat]);
     });
   });
 
@@ -50,73 +56,68 @@ export function buildIconAtlas(): string {
   return cached;
 }
 
-function pinPath(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: number, tipY: number) {
+/** A round head tapering to a point: the two straight sides are tangents to the head. */
+function pinPath(ctx: CanvasRenderingContext2D, cx: number, cy: number, tipY: number) {
+  const spread = Math.acos(HEAD_R / (tipY - cy)); // from straight down to each tangent point
   ctx.beginPath();
   ctx.moveTo(cx, tipY);
-  ctx.quadraticCurveTo(cx - r, cy + r - 4, cx - r, cy);
-  ctx.arc(cx, cy, r, Math.PI, 0, false);
-  ctx.quadraticCurveTo(cx + r, cy + r - 4, cx, tipY);
+  ctx.arc(cx, cy, HEAD_R, Math.PI / 2 + spread, Math.PI / 2 - spread + 2 * Math.PI);
   ctx.closePath();
 }
 
-function drawPin(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  fill: string,
-  ring: string,
-  completed: boolean
-) {
+/** `glyph` null draws the visited pin: hollow, with a tick. */
+function drawPin(ctx: CanvasRenderingContext2D, x: number, y: number, color: string, glyph: Draw | null) {
   const cx = x + CELL / 2;
-  const cy = y + CELL / 2 - 6;
-  const r = 24;
-  const tipY = y + CELL - 6;
+  const cy = y + HEAD_Y;
+  ctx.lineJoin = "round";
+  ctx.lineCap = "round";
 
-  // 1. Drop shadow on the outer pin
+  // White keyline, with the only shadow: it lifts the pin off the map.
   ctx.save();
-  ctx.shadowColor = "rgba(0,0,0,0.4)";
-  ctx.shadowBlur = 12;
-  ctx.shadowOffsetY = 4;
-
-  // Outer pin (status ring color, slightly larger)
-  pinPath(ctx, cx, cy, r + 4, tipY);
-  ctx.fillStyle = ring;
+  ctx.shadowColor = "rgba(31, 28, 24, 0.38)";
+  ctx.shadowBlur = 7;
+  ctx.shadowOffsetY = 3;
+  pinPath(ctx, cx, cy, y + TIP_Y);
+  ctx.lineWidth = OUTLINE;
+  ctx.strokeStyle = "#ffffff";
+  ctx.stroke();
+  ctx.fillStyle = "#ffffff";
   ctx.fill();
   ctx.restore();
 
-  // 2. Inner pin (category fill)
-  pinPath(ctx, cx, cy, r, tipY - 4);
-  ctx.fillStyle = fill;
-  ctx.fill();
-
-  // 3. White inner disc
-  ctx.beginPath();
-  ctx.arc(cx, cy, r - 8, 0, Math.PI * 2);
-  ctx.fillStyle = "#ffffff";
-  ctx.fill();
-
-  // 4. Core: filled circle (completed) OR thick stroked ring (pending)
-  if (completed) {
-    ctx.beginPath();
-    ctx.arc(cx, cy, r - 12, 0, Math.PI * 2);
-    ctx.fillStyle = ring;
+  pinPath(ctx, cx, cy, y + TIP_Y);
+  if (glyph) {
+    ctx.fillStyle = color;
     ctx.fill();
   } else {
-    ctx.beginPath();
-    ctx.arc(cx, cy, r - 12, 0, Math.PI * 2);
-    ctx.lineWidth = 3.5;
-    ctx.strokeStyle = fill;
+    // Hollow: a band of colour just inside the keyline.
+    ctx.save();
+    ctx.clip();
+    ctx.lineWidth = 12; // half of it falls outside the clip
+    ctx.strokeStyle = color;
     ctx.stroke();
+    ctx.restore();
   }
+
+  // The glyph, centred on the head.
+  const scale = GLYPH / 24;
+  ctx.save();
+  ctx.translate(cx - GLYPH / 2, cy - GLYPH / 2);
+  ctx.scale(scale, scale);
+  ctx.lineWidth = glyph ? 2.3 : 3;
+  ctx.strokeStyle = glyph ? "#ffffff" : color;
+  (glyph ?? TICK)(ctx);
+  ctx.restore();
 }
 
-export const ICON_MAPPING: Record<string, { x: number; y: number; width: number; height: number; mask?: boolean }> = (() => {
-  const map: Record<string, { x: number; y: number; width: number; height: number }> = {};
-  CATEGORIES.forEach((cat, row) => {
-    STATUSES.forEach((st, col) => {
-      map[`${cat}-${st}`] = { x: col * CELL, y: row * CELL, width: CELL, height: CELL };
+type IconFrame = { x: number; y: number; width: number; height: number; anchorY: number };
+
+export const ICON_MAPPING: Record<string, IconFrame> = (() => {
+  const map: Record<string, IconFrame> = {};
+  CATS.forEach((cat, row) => {
+    STATUSES.forEach((status, col) => {
+      map[`${cat}-${status}`] = { x: col * CELL, y: row * CELL, width: CELL, height: CELL, anchorY: TIP_Y };
     });
   });
   return map;
 })();
-

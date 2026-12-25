@@ -1,53 +1,52 @@
 {
-  "name": "tn-trip-planner",
+  "name": "vazhi",
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "next dev --turbo",
+    "dev": "next dev --turbopack",
     "build": "next build",
     "start": "next start",
-    "lint": "next lint",
-    "typecheck": "tsc --noEmit"
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit",
+    "data:districts": "node scripts/simplify-districts.mjs",
+    "data:stations": "node scripts/build-stations.mjs"
   },
   "dependencies": {
     "@deck.gl/core": "9.3.2",
     "@deck.gl/layers": "9.3.2",
     "@deck.gl/mapbox": "9.3.2",
-    "@deck.gl/react": "9.3.2",
-    "@tanstack/react-query": "^5.59.20",
-    "clsx": "^2.1.1",
+    "@fontsource-variable/figtree": "^5.3.1",
+    "@fontsource-variable/fraunces": "^5.3.2",
     "date-fns": "^4.1.0",
-    "deck.gl": "9.3.2",
     "framer-motion": "^11.11.17",
-    "gsap": "^3.12.5",
     "lucide-react": "^0.460.0",
-    "maplibre-gl": "^4.7.1",
-    "next": "15.0.3",
-    "react": "19.0.0-rc-66855b96-20241106",
+    "maplibre-gl": "^5.24.2",
+    "next": "15.5.31",
+    "react": "^19.2.0",
     "react-day-picker": "^9.2.1",
-    "react-dom": "19.0.0-rc-66855b96-20241106",
-    "tailwind-merge": "^2.5.4",
-    "zod": "^3.23.8",
+    "react-dom": "^19.2.0",
+    "zod": "^4.6.7",
     "zustand": "^5.0.1"
   },
   "devDependencies": {
     "@eslint/eslintrc": "^3.3.7",
-    "@tailwindcss/postcss": "^4.0.0-beta.3",
+    "@tailwindcss/postcss": "^4.1.0",
     "@types/node": "^22.9.0",
-    "@types/react": "npm:types-react@19.0.0-rc.1",
-    "@types/react-dom": "npm:types-react-dom@19.0.0-rc.1",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
     "eslint": "^9.39.5",
-    "eslint-config-next": "15.0.3",
-    "postcss": "^8.4.49",
-    "tailwindcss": "^4.0.0-beta.3",
+    "eslint-config-next": "15.5.31",
+    "postcss": "^8.5.35",
+    "tailwindcss": "^4.1.0",
     "typescript": "^5.6.3"
   },
   "overrides": {
-    "@types/react": "npm:types-react@19.0.0-rc.1",
-    "@types/react-dom": "npm:types-react-dom@19.0.0-rc.1",
     "@luma.gl/core": "~9.3.3",
     "@luma.gl/engine": "~9.3.3",
     "@luma.gl/shadertools": "~9.3.3",
-    "@luma.gl/webgl": "~9.3.3"
+    "@luma.gl/webgl": "~9.3.3",
+    "next": {
+      "postcss": "$postcss"
+    }
   }
 }
